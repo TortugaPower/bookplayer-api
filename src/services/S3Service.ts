@@ -54,7 +54,7 @@ const WRITE_STORAGE_CLASS = StorageClass.INTELLIGENT_TIERING;
 // SigV4's ceiling. The effective lifetime is shorter in production: URLs signed
 // with the ECS task role's temporary credentials die when those rotate, which
 // is why clients request part URLs just before sending each window.
-const MAX_PRESIGN_SECONDS = 3600 * 24 * 7;
+export const MAX_PRESIGN_SECONDS = 3600 * 24 * 7;
 
 /**
  * Part-URL lifetime. UPLOAD_PART_URL_TTL_SECONDS exists so a device pass can
@@ -208,7 +208,7 @@ export class S3Service {
           });
           break;
       }
-      const seconds = 3600 * 24 * 7; // 1 hour * 24 * 365 * 30 = 30 years
+      const seconds = MAX_PRESIGN_SECONDS;
       const expires = moment().add(seconds, 'seconds').unix();
       const url = await getSignedUrl(this.clientObject, command, {
         expiresIn: seconds,

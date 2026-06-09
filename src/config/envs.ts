@@ -50,6 +50,10 @@ export const Envs = () => {
       .prop('REVENUECAT_ENTITLEMENT_PLUS', S.string().required())
       .prop('REVENUECAT_ENTITLEMENT_LITE', S.string().required())
       .prop('PROXY_FILE_URL', S.string().required())
+      // Optional: without them every download link is an S3 one (CloudFrontService).
+      .prop('CLOUDFRONT_URL', S.string())
+      .prop('CLOUDFRONT_KEY_PAIR_ID', S.string())
+      .prop('CLOUDFRONT_PRIVATE_KEY', S.string())
       .prop('APP_VERSION', S.string().required())
       .prop('WEBAUTHN_RP_ID', S.string())
       .prop('WEBAUTHN_RP_NAME', S.string())
