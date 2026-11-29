@@ -551,10 +551,16 @@ export class LibraryService {
         await this._libraryDB.getLibraryByUuid(user.id_user, arriving),
       );
       if (!ownRow || isBook(ownRow.type) !== isBook(occupant.type)) return unchanged;
+      // An occupant inside the row (`A/A` for folder `A`) would be moved along
+      // with it instead of merged into: leave that shape as before
+      if (occupant.key.startsWith(`${ownRow.key}/`)) return unchanged;
       const trx = await this.db.transaction();
       let merged;
       try {
         merged = await this._libraryDB.mergeItemInto(user.id_user, ownRow.key, occupant.key, trx);
+        // Contents that moved rather than merged: a row from before
+        // source_path reads its file at its key, so its object moves too
+        await this.processMovedFiles(user, merged.moved, trx);
         await trx.commit();
       } catch (err) {
         await trx.rollback();

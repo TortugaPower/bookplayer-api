@@ -141,6 +141,45 @@ describe('LibraryService.putObject — merging into the item at a taken key', ()
     ]);
   });
 
+  it('moves the file of a row from before source_path when its folder merges on upload', async () => {
+    // The app re-uploads folder "Old" at "New", which another device already
+    // created; the folder merges and its legacy child moves under "New"
+    const trx = getTestTransaction();
+    const owner = await user();
+    await createTestLibraryItem(trx, { user_id: owner.id_user, key: 'New', type: 0, uuid: SURVIVOR });
+    await createTestLibraryItem(trx, { user_id: owner.id_user, key: 'Old', type: 0, uuid: ARRIVING_LOWER });
+    const legacyChild = await createTestLibraryItem(trx, {
+      user_id: owner.id_user,
+      key: 'Old/a.m4b',
+      source_path: null,
+    });
+
+    await upload(owner, { relativePath: 'New', uuid: ARRIVING, type: 0 });
+
+    const moveFile = (service as any)._storage.moveFile as jest.Mock;
+    expect(moveFile).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceKey: 'test-prefix/Old/a.m4b' }),
+    );
+    const childAfter = await trx('library_items').where({ id_library_item: legacyChild.id_library_item }).first();
+    expect(childAfter.key).toBe('New/a.m4b');
+    expect(childAfter.source_path).not.toBeNull();
+  });
+
+  it('leaves an upload alone when the occupant sits inside the uploaded uuid\'s own row', async () => {
+    // `A/A` for folder `A`: merging would move the occupant along with the row
+    const trx = getTestTransaction();
+    const owner = await user();
+    const outer = await createTestLibraryItem(trx, { user_id: owner.id_user, key: 'A', type: 0, uuid: ARRIVING_LOWER });
+    const inner = await createTestLibraryItem(trx, { user_id: owner.id_user, key: 'A/A', type: 0, uuid: SURVIVOR });
+
+    const { conflicts } = await upload(owner, { relativePath: 'A/A', uuid: ARRIVING, type: 0 });
+
+    expect(conflicts).toEqual([]);
+    expect((await trx('library_items').where({ id_library_item: outer.id_library_item }).first()).key).toBe('A');
+    expect((await trx('library_items').where({ id_library_item: inner.id_library_item }).first()).key).toBe('A/A');
+    expect(await pointers(owner.id_user)).toEqual([]);
+  });
+
   it('gives a row from before uuids the uploaded uuid instead of a pointer', async () => {
     const trx = getTestTransaction();
     const owner = await user();
