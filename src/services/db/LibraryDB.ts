@@ -6,8 +6,11 @@ import {
   ExternalResource,
   ExternalResourceDb,
   ItemMatchPayload,
+  KeyRewriteMerge,
+  KeyRewriteResult,
   LibraryItemDB,
   LibraryItemMovedDB,
+  LibraryItemType,
   MEDIA_SERVER_PROVIDERS,
 } from '../../types/user';
 import { isValidUUID } from '../../utils';
@@ -431,27 +434,29 @@ export class LibraryDB {
    * place that builds the match set (wildcard-escaped, '/'-boundary-correct:
    * same-prefix siblings like "Series 2" are never captured by "Series").
    *
-   * `collisionWinner` decides who survives when a computed destination key is
-   * already held by an active row:
-   * - 'mover': the row being moved wins; the occupant is deactivated
-   *   (explicit user-initiated moves/renames — the mover is canonical).
-   * - 'occupant': the occupant wins; the stale mover is deactivated
-   *   (upload move-fallback — destination rows are the client's re-created
-   *   state and may own newer uploads).
-   * Deactivation nulls the uuid to free both partial unique indexes, matching
-   * the dedupe migration.
+   * When a row's new key is already held by an active row (the occupant):
+   * - the same kind of item (two books, or two containers: folders and bound
+   *   books) are one item (docs/same-name-merges.md): the occupant survives and
+   *   the mover merges into it (`mergeRowInto`). The mover's children are
+   *   movers too, so a container's contents merge one level down in the same
+   *   pass;
+   * - a book and a container can't be one item, so `crossKindWinner` keeps
+   *   what each caller did before merges: 'mover' (moves, renames,
+   *   folder_in_out) deactivates the occupant, 'occupant' (upload-as-move)
+   *   deactivates the mover. Deactivation nulls the uuid to free both partial
+   *   unique indexes, matching the dedupe migration.
    *
-   * Returns the rewritten rows including `old_key`. Throws on error — run it
-   * inside a transaction that rolls back as a unit; public wrappers keep their
-   * catch/log/null contracts.
+   * Returns the rewritten rows including `old_key`, and the merges. Throws on
+   * error — run it inside a transaction that rolls back as a unit; public
+   * wrappers keep their catch/log/null contracts.
    */
   private async rewriteKeyPrefix(
     user_id: number,
     oldPrefix: string,
     newPrefix: string,
-    opts: { includeSelf: boolean; collisionWinner: 'mover' | 'occupant' },
+    opts: { includeSelf: boolean; crossKindWinner: 'mover' | 'occupant' },
     db: Knex | Knex.Transaction,
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<KeyRewriteResult> {
     if (opts.includeSelf && newPrefix === '') {
       throw new Error('rewriteKeyPrefix: includeSelf requires a non-empty newPrefix');
     }
@@ -489,33 +494,47 @@ export class LibraryDB {
       ...matchParams,
     ];
 
-    if (opts.collisionWinner === 'mover') {
-      await db.raw(
-        `
-        with movers as (${moversSql})
-        update library_items
-        set active = false, uuid = null, updated_at = now()
-        where user_id = ? and active = true
-          and key in (select new_key from movers)
-          and id_library_item not in (select id_library_item from movers);
-        `,
-        [...moversParams, user_id],
-      );
-    } else {
-      await db.raw(
-        `
-        with movers as (${moversSql})
-        update library_items li
-        set active = false, uuid = null, updated_at = now()
-        from movers m
-        join library_items dest
-          on dest.user_id = ? and dest.active = true and dest.key = m.new_key
-        where li.id_library_item = m.id_library_item;
-        `,
-        [...moversParams, user_id],
-      );
+    const clashes = await db.raw(
+      `
+      with movers as (${moversSql})
+      select m.id_library_item as mover_id, o.id_library_item as occupant_id
+      from movers m
+      join library_items o
+        on o.user_id = ? and o.active = true and o.key = m.new_key
+      where o.id_library_item not in (select id_library_item from movers);
+      `,
+      [...moversParams, user_id],
+    );
+    const pairs: { mover_id: number; occupant_id: number }[] = clashes.rows;
+
+    const merges: KeyRewriteMerge[] = [];
+    if (pairs.length > 0) {
+      const rows: LibraryItemDB[] = await db('library_items')
+        .where({ user_id })
+        .whereIn(
+          'id_library_item',
+          pairs.flatMap((pair) => [pair.mover_id, pair.occupant_id]),
+        );
+      const byId = new Map(rows.map((row) => [row.id_library_item, row]));
+      const crossKindLosers: number[] = [];
+      for (const { mover_id, occupant_id } of pairs) {
+        const mover = byId.get(mover_id);
+        const occupant = byId.get(occupant_id);
+        if (LibraryDB.isBook(mover.type) === LibraryDB.isBook(occupant.type)) {
+          merges.push(await this.mergeRowInto(user_id, mover, occupant, db));
+        } else {
+          crossKindLosers.push(opts.crossKindWinner === 'mover' ? occupant_id : mover_id);
+        }
+      }
+      if (crossKindLosers.length > 0) {
+        await db('library_items')
+          .where({ user_id, active: true })
+          .whereIn('id_library_item', crossKindLosers)
+          .update({ active: false, uuid: null, updated_at: db.fn.now() });
+      }
     }
 
+    // Merged and deactivated movers are inactive now, so they keep their old key
     const moved = await db.raw(
       `
       with movers as (${moversSql})
@@ -527,7 +546,110 @@ export class LibraryDB {
       `,
       moversParams,
     );
-    return moved.rows;
+    return { moved: moved.rows, merges };
+  }
+
+  private static isBook(type: unknown): boolean {
+    return parseInt(`${type}`) === parseInt(LibraryItemType.BOOK);
+  }
+
+  /** A container's totals as a placeholder folder has them: no duration, no files */
+  private static looksEmpty(row: LibraryItemDB): boolean {
+    return row.duration === '0' || row.details === '0 Files';
+  }
+
+  /**
+   * Merges `mover` into `occupant`, the same kind of item at the key the mover
+   * was headed to (docs/same-name-merges.md). The occupant survives with its
+   * uuid, title and file; from the mover it takes:
+   * - every pointer into the mover, and the mover's uuid as a new pointer (or
+   *   as its own uuid, when the occupant is a row from before uuids);
+   * - its bookmarks and active external links, except where the occupant
+   *   already has one at that time / for that provider item;
+   * - its listening state, when the mover was played later;
+   * - its file, when the occupant has none yet. When both have one, the
+   *   mover's is returned as `staleFile` for the caller to delete once the
+   *   transaction commits;
+   * - for a container that looks empty (a placeholder made on another device),
+   *   the mover's totals, as rename onto an existing folder always did.
+   * The mover is deactivated with its uuid nulled. Throws on error, for the
+   * caller's transaction.
+   */
+  private async mergeRowInto(
+    user_id: number,
+    mover: LibraryItemDB,
+    occupant: LibraryItemDB,
+    db: Knex | Knex.Transaction,
+  ): Promise<KeyRewriteMerge> {
+    const fromId = mover.id_library_item;
+    const intoId = occupant.id_library_item;
+
+    // One hop: whatever pointed at the mover now points at the survivor
+    await db('library_item_merges')
+      .where({ user_id, into_item_id: fromId })
+      .update({ into_item_id: intoId });
+    await db.raw(
+      `update bookmarks b set library_item_id = ?
+       where b.library_item_id = ?
+         and not exists (select 1 from bookmarks s where s.library_item_id = ? and s.time = b.time)`,
+      [intoId, fromId, intoId],
+    );
+    await db.raw(
+      `update external_resources e set library_item_id = ?, updated_at = now()
+       where e.library_item_id = ? and e.active = true
+         and not exists (
+           select 1 from external_resources s
+           where s.library_item_id = ? and s.active = true
+             and s.provider_name = e.provider_name and s.provider_id = e.provider_id
+         )`,
+      [intoId, fromId, intoId],
+    );
+    // Before the survivor can take the mover's uuid: library_items_uuid_user_unique
+    await db('library_items')
+      .where({ user_id, id_library_item: fromId })
+      .update({ active: false, uuid: null, updated_at: db.fn.now() });
+
+    const survivor: Record<string, unknown> = {};
+    const playedAt = Number(mover.last_play_date);
+    if (playedAt > 0 && !(Number(occupant.last_play_date) > playedAt)) {
+      Object.assign(survivor, {
+        actual_time: mover.actual_time,
+        percent_completed: mover.percent_completed,
+        is_finish: mover.is_finish,
+        last_play_date: mover.last_play_date,
+      });
+    }
+
+    let staleFile: string | null = null;
+    if (LibraryDB.isBook(mover.type)) {
+      // A row from before source_path reads its object at its key
+      const moverFile = mover.source_path || mover.key;
+      const occupantFile = occupant.source_path || occupant.key;
+      if (mover.synced === true && occupant.synced !== true) {
+        Object.assign(survivor, { source_path: moverFile, synced: true });
+      } else if (mover.synced === true && moverFile !== occupantFile) {
+        staleFile = moverFile;
+      }
+    } else if (LibraryDB.looksEmpty(occupant) && !LibraryDB.looksEmpty(mover)) {
+      Object.assign(survivor, { duration: mover.duration, details: mover.details });
+    }
+
+    let intoUuid = occupant.uuid ?? null;
+    let pointer = false;
+    if (mover.uuid && !occupant.uuid) {
+      survivor.uuid = mover.uuid;
+      intoUuid = mover.uuid;
+    } else if (mover.uuid) {
+      await this.recordMerge({ user_id, merged_uuid: mover.uuid, into_item_id: intoId }, db);
+      pointer = true;
+    }
+
+    if (Object.keys(survivor).length > 0) {
+      await db('library_items')
+        .where({ user_id, id_library_item: intoId })
+        .update({ ...survivor, updated_at: db.fn.now() });
+    }
+    return { fromId, fromUuid: mover.uuid ?? null, intoId, intoUuid, pointer, staleFile };
   }
 
   async moveFiles(
@@ -535,7 +657,7 @@ export class LibraryDB {
     origin: string,
     destination: string,
     trx?: Knex.Transaction,
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<KeyRewriteResult | null> {
     try {
       const db = trx || this.db;
       // Nest origin INSIDE destination: its last segment becomes the new key
@@ -546,7 +668,7 @@ export class LibraryDB {
         user_id,
         origin,
         newKey,
-        { includeSelf: true, collisionWinner: 'mover' },
+        { includeSelf: true, crossKindWinner: 'mover' },
         db,
       );
     } catch (err) {
@@ -564,15 +686,16 @@ export class LibraryDB {
     origin: string,
     destination: string,
     trx?: Knex.Transaction,
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<KeyRewriteResult | null> {
     try {
       const db = trx || this.db;
-      // destination is the item's full new key: origin prefix is REPLACED
+      // destination is the item's full new key: origin prefix is REPLACED.
+      // Renaming onto an existing folder merges into it (rewriteKeyPrefix).
       return await this.rewriteKeyPrefix(
         user_id,
         origin,
         destination,
-        { includeSelf: true, collisionWinner: 'mover' },
+        { includeSelf: true, crossKindWinner: 'mover' },
         db,
       );
     } catch (err) {
@@ -585,42 +708,11 @@ export class LibraryDB {
     }
   }
 
-  /**
-   * Children-only variant of renameFiles for the rename merge path: the
-   * origin folder row must stay put (the service soft-deletes it and keeps
-   * the pre-existing destination folder), only its subtree moves under the
-   * destination key.
-   */
-  async moveFolderChildren(
-    user_id: number,
-    origin: string,
-    destination: string,
-    trx?: Knex.Transaction,
-  ): Promise<LibraryItemMovedDB[]> {
-    try {
-      const db = trx || this.db;
-      return await this.rewriteKeyPrefix(
-        user_id,
-        origin,
-        destination,
-        { includeSelf: false, collisionWinner: 'mover' },
-        db,
-      );
-    } catch (err) {
-      this._logger.log({
-        origin: 'LibraryDB.moveFolderChildren',
-        message: err.message,
-        data: { user_id, origin, destination },
-      });
-      return null;
-    }
-  }
-
   async moveFilesUp(
     user_id: number,
     folderPath: string,
     trx?: Knex.Transaction,
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<KeyRewriteResult | null> {
     try {
       const db = trx || this.db;
       // Children only (the folder row is soft-deleted by the caller):
@@ -632,7 +724,7 @@ export class LibraryDB {
         user_id,
         folderPath,
         parentPrefix,
-        { includeSelf: false, collisionWinner: 'mover' },
+        { includeSelf: false, crossKindWinner: 'mover' },
         db,
       );
     } catch (err) {
@@ -648,13 +740,14 @@ export class LibraryDB {
   /**
    * Relocate a single item — and, for container types, its subtree — to an
    * exact new key. Used by the upload uuid-fallback in putObject: the client
-   * moved the item locally and is re-uploading it at the new path.
+   * moved the item locally and is re-uploading it at the new path, and the
+   * new key is free.
    *
-   * Collision semantics are the OPPOSITE of moveFiles/renameFiles: when a
-   * child's rewritten key is already taken by an active row, the occupant wins
-   * and the stale old-path child is deactivated (uuid nulled to free the
-   * partial unique indexes) — destination rows are the client's re-created
-   * state and may own newer uploads.
+   * A child landing on a key the same kind of item holds merges into it; a
+   * book meeting a container keeps the occupant and deactivates the stale
+   * old-path child (uuid nulled to free the partial unique indexes):
+   * destination rows are the client's re-created state and may own newer
+   * uploads.
    *
    * Throws on error instead of returning null: this runs inside the caller's
    * transaction, which must roll back as a unit.
@@ -666,16 +759,16 @@ export class LibraryDB {
     newKey: string,
     moveChildren: boolean,
     trx: Knex.Transaction,
-  ): Promise<LibraryItemDB | null> {
-    if (moveChildren) {
-      await this.rewriteKeyPrefix(
+  ): Promise<{ item: LibraryItemDB | null; merges: KeyRewriteMerge[] }> {
+    const children = moveChildren
+      ? await this.rewriteKeyPrefix(
         user_id,
         oldKey,
         newKey,
-        { includeSelf: false, collisionWinner: 'occupant' },
+        { includeSelf: false, crossKindWinner: 'occupant' },
         trx,
-      );
-    }
+      )
+      : null;
 
     // The caller resolved the row by uuid and needs it back in full, so the
     // self update stays by id with returning('*')
@@ -683,7 +776,29 @@ export class LibraryDB {
       .update({ key: newKey, updated_at: trx.fn.now() })
       .where({ id_library_item, user_id, active: true })
       .returning('*');
-    return moved[0] || null;
+    return { item: moved[0] || null, merges: children?.merges ?? [] };
+  }
+
+  /**
+   * Moves the item at `fromKey`, with its subtree, onto `intoKey`, which the
+   * same kind of item already holds, so the item merges into it and its
+   * contents merge one level down (docs/same-name-merges.md). For an upload
+   * whose uuid has a row of its own elsewhere: a move onto a taken key. Throws
+   * on error, for the caller's transaction.
+   */
+  async mergeItemInto(
+    user_id: number,
+    fromKey: string,
+    intoKey: string,
+    trx: Knex.Transaction,
+  ): Promise<KeyRewriteResult> {
+    return this.rewriteKeyPrefix(
+      user_id,
+      fromKey,
+      intoKey,
+      { includeSelf: true, crossKindWinner: 'occupant' },
+      trx,
+    );
   }
 
   async insertLibraryItem(
@@ -946,37 +1061,6 @@ export class LibraryDB {
       .where({ user_id: params.user_id, key: params.key, active: true });
   }
 
-  async updateFolderMergeFields(
-    params: {
-      id_library_item: number;
-      duration: string;
-      details: string;
-      actual_time: string;
-      percent_completed: number;
-      last_play_date: number;
-    },
-    trx: Knex.Transaction,
-  ): Promise<void> {
-    await trx('library_items')
-      .update({
-        duration: params.duration,
-        details: params.details,
-        actual_time: params.actual_time,
-        percent_completed: params.percent_completed,
-        last_play_date: params.last_play_date,
-      })
-      .where({ id_library_item: params.id_library_item });
-  }
-
-  async softDeleteItem(
-    id_library_item: number,
-    trx: Knex.Transaction,
-  ): Promise<void> {
-    await trx('library_items')
-      .update({ active: false })
-      .where({ id_library_item });
-  }
-
   async renameItemTitle(
     params: { user_id: number; id_library_item: number; title: string },
     trx: Knex.Transaction,
@@ -1056,7 +1140,7 @@ export class LibraryDB {
    */
   async recordMerge(
     params: { user_id: number; merged_uuid: string; into_item_id: number },
-    trx: Knex.Transaction,
+    trx: Knex | Knex.Transaction,
   ): Promise<void> {
     await trx('library_item_merges')
       .insert(params)

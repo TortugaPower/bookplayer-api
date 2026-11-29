@@ -55,7 +55,7 @@ describe('LibraryService — requests naming a missing item', () => {
 
       await expect(
         service.moveLibraryObjectByUuid(user as any, { origin: ORIGIN, destination: '' }),
-      ).resolves.toEqual([]);
+      ).resolves.toEqual({ moved: [], conflicts: [] });
     });
 
     it('answers item_not_found for a book that never existed here', async () => {
@@ -73,7 +73,7 @@ describe('LibraryService — requests naming a missing item', () => {
 
       await expect(
         service.moveLibraryObjectByUuid(user as any, { origin: ORIGIN, destination: FOLDER }),
-      ).resolves.toEqual([]);
+      ).resolves.toEqual({ moved: [], conflicts: [] });
 
       const after = await trx('library_items').where({ id_library_item: book.id_library_item }).first();
       expect(after.key).toBe('Book.m4b');
@@ -127,7 +127,7 @@ describe('LibraryService — requests naming a missing item', () => {
 
       await expect(
         service.moveLibraryObject(user as any, { origin: 'Book.m4b', destination: 'New Folder' }),
-      ).resolves.toEqual([]);
+      ).resolves.toEqual({ moved: [], conflicts: [] });
 
       const folder = await trx('library_items').where({ user_id: user.id_user, key: 'New Folder' }).first();
       expect(folder).toBeUndefined();

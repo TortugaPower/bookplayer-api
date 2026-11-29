@@ -8,7 +8,10 @@ import {
   StorageAction,
   User,
   ItemMatchPayload,
+  KeyRewriteMerge,
+  KeyRewriteResult,
   MatchUuidsResult,
+  MoveResult,
   PutObjectResult,
   ExternalResource,
   ExternalResourceDb,
@@ -440,7 +443,7 @@ export class LibraryService {
         // existing active item, honor it as a move — inserting would trip
         // library_items_uuid_user_unique and wedge the client's sync queue in
         // an infinite retry.
-        itemDb = await this.moveUploadTarget(user, libObj, cleanPath);
+        ({ item: itemDb, conflicts } = await this.moveUploadTarget(user, libObj, cleanPath));
       }
       const storagePrefix = await this._prefix.getPrefix(user);
       libObj.source_path = `${process.env.ROOT_FOLDER}/${moment().format(
@@ -512,22 +515,25 @@ export class LibraryService {
    * `POST /uuids` does. Returns the occupant as it now is and the merge to
    * report to the app.
    *
-   * Left as before: a book against a folder or bound book (they can't be one
-   * item; that clash goes away with uuid-based placement), and an uploaded uuid
-   * with an active row of its own elsewhere (a move onto a taken key, step 3 of
-   * the doc). A pointer is only ever recorded for a uuid with no active row.
+   * An uploaded uuid with an active row of its own elsewhere is a move onto
+   * a taken key: that row, with its contents, merges into the occupant
+   * (`LibraryDB.mergeItemInto`). A book against a folder or bound book is left
+   * as before: they can't be one item, and that clash goes away with
+   * uuid-based placement. A pointer is only ever recorded for a uuid with no
+   * active row.
    */
   private async mergeUploadIntoOccupant(
     user: User,
     sentUuid: string | undefined,
     incoming: LibraryItemDB,
-    occupant: LibraryItemDB,
+    initialOccupant: LibraryItemDB,
   ): Promise<{ occupant: LibraryItemDB; conflicts: ItemMatchPayload[] }> {
+    let occupant = initialOccupant;
     const unchanged = { occupant, conflicts: [] as ItemMatchPayload[] };
     if (!isValidUUID(sentUuid)) return unchanged;
     // iOS sends uuids uppercase; Postgres hands them back lowercase
     const arriving = sentUuid.toLowerCase();
-    const held = occupant.uuid ? `${occupant.uuid}`.toLowerCase() : null;
+    let held = occupant.uuid ? `${occupant.uuid}`.toLowerCase() : null;
     if (held === arriving) return unchanged;
 
     // A book and a container are never one item, so neither gets the other's uuid
@@ -539,7 +545,30 @@ export class LibraryService {
     const arrivingRows = this.requireLookup(
       await this._libraryDB.getItemsByUuids(user.id_user, [arriving]),
     );
-    if (arrivingRows.some((row) => row.active)) return unchanged;
+    let rowMergeConflicts: ItemMatchPayload[] = [];
+    if (arrivingRows.some((row) => row.active)) {
+      const [ownRow] = this.requireLookup(
+        await this._libraryDB.getLibraryByUuid(user.id_user, arriving),
+      );
+      if (!ownRow || isBook(ownRow.type) !== isBook(occupant.type)) return unchanged;
+      const trx = await this.db.transaction();
+      let merged;
+      try {
+        merged = await this._libraryDB.mergeItemInto(user.id_user, ownRow.key, occupant.key, trx);
+        await trx.commit();
+      } catch (err) {
+        await trx.rollback();
+        throw err;
+      }
+      rowMergeConflicts = await this.settleMerges(user, merged.merges, [sentUuid]);
+      const [reloaded] = this.requireLookup(
+        await this._libraryDB.getLibrary(user.id_user, occupant.key, { exactly: true }),
+      );
+      occupant = reloaded ?? occupant;
+      held = occupant.uuid ? `${occupant.uuid}`.toLowerCase() : null;
+      // The occupant had no uuid and took the uploaded one with the merge
+      if (held === arriving) return { occupant, conflicts: rowMergeConflicts };
+    }
 
     if (held === null) {
       const adopted = await this._libraryDB.adoptUuidIfMissing({
@@ -591,30 +620,81 @@ export class LibraryService {
       await trx.rollback();
       throw err;
     }
-    // `key` in the spelling the app sent, so it finds its own uuid as is
-    return { occupant: survivor, conflicts: [{ key: sentUuid, uuid: held }] };
+    // `key` in the spelling the app sent, so it finds its own uuid as is. A
+    // row merge above already reported the same pair, with its contents'.
+    const top = { key: sentUuid, uuid: held };
+    const conflicts = [
+      top,
+      ...rowMergeConflicts.filter((c) => c.key.toLowerCase() !== arriving),
+    ];
+    return { occupant: survivor, conflicts };
+  }
+
+  /**
+   * After a key rewrite that merged rows has committed: deletes the files the
+   * merged-away books no longer need (the survivor kept its own), and lists the
+   * merges that left a pointer in the POST /uuids shape. Uuids the request sent
+   * keep the spelling it used (iOS sends them uppercase), so the app finds its
+   * own as is; others are as stored. A file that can't be deleted is left
+   * behind: no row points at it any more.
+   */
+  private async settleMerges(
+    user: User,
+    merges: KeyRewriteMerge[],
+    sentUuids: (string | undefined)[] = [],
+  ): Promise<ItemMatchPayload[]> {
+    const stale = merges.filter((merge) => merge.staleFile);
+    if (stale.length > 0) {
+      const storagePrefix = await this._prefix.getPrefix(user);
+      for (const merge of stale) {
+        const deleted = await this._storage.deleteFile({
+          sourceKey: `${storagePrefix}/${merge.staleFile}`,
+        });
+        if (!deleted) {
+          this._logger.log(
+            {
+              origin: 'LibraryService.settleMerges',
+              message: 'Could not delete the file of an item merged into another',
+              data: { id_user: user.id_user, fromId: merge.fromId, intoId: merge.intoId },
+            },
+            'warn',
+          );
+        }
+      }
+    }
+    const spelling = new Map(
+      sentUuids.filter((uuid) => isValidUUID(uuid)).map((uuid) => [uuid.toLowerCase(), uuid]),
+    );
+    return merges
+      .filter((merge) => merge.pointer)
+      .map((merge) => ({
+        key: spelling.get(`${merge.fromUuid}`.toLowerCase()) ?? `${merge.fromUuid}`,
+        uuid: `${merge.intoUuid}`,
+      }));
   }
 
   /**
    * Upload fallback: the requested key has no active row, but the request's
    * uuid may belong to an item the client moved locally. If so, move it (and
-   * its subtree for container types) to the new key and return the moved row;
-   * returns null when there is nothing to move (normal insert should proceed).
+   * its subtree for container types) to the new key and return the moved row,
+   * with the merges its children made; `item` is null when there is nothing
+   * to move (normal insert should proceed).
    */
   private async moveUploadTarget(
     user: User,
     incoming: LibraryItemDB,
     newKey: string,
-  ): Promise<LibraryItemDB | null> {
-    if (!isValidUUID(incoming.uuid)) return null;
+  ): Promise<{ item: LibraryItemDB | null; conflicts: ItemMatchPayload[] }> {
+    const nothing = { item: null as LibraryItemDB | null, conflicts: [] as ItemMatchPayload[] };
+    if (!isValidUUID(incoming.uuid)) return nothing;
 
     const matches = await this._libraryDB.getLibraryByUuid(
       user.id_user,
       incoming.uuid,
     );
     const existing = matches?.[0];
-    if (!existing) return null;
-    if (existing.key === newKey) return existing;
+    if (!existing) return nothing;
+    if (existing.key === newKey) return { item: existing, conflicts: [] };
 
     if (parseInt(`${existing.type}`) !== parseInt(`${incoming.type}`)) {
       // Same uuid on a different item type is corrupted client state — don't
@@ -630,8 +710,9 @@ export class LibraryService {
       parseInt(`${existing.type}`) !== parseInt(LibraryItemType.BOOK);
 
     const trx = await this.db.transaction();
+    let moved: { item: LibraryItemDB | null; merges: KeyRewriteMerge[] };
     try {
-      const moved = await this._libraryDB.moveItemToKey(
+      moved = await this._libraryDB.moveItemToKey(
         user.id_user,
         existing.id_library_item,
         existing.key,
@@ -640,23 +721,23 @@ export class LibraryService {
         trx,
       );
       await trx.commit();
-
-      this._logger.log({
-        origin: 'LibraryService.moveUploadTarget',
-        message: 'Upload uuid matched an item at a different key; treated as move',
-        data: {
-          id_user: user.id_user,
-          uuid: incoming.uuid,
-          oldKey: existing.key,
-          newKey,
-        },
-      });
-
-      return moved;
     } catch (err) {
       await trx.rollback();
       throw err;
     }
+
+    this._logger.log({
+      origin: 'LibraryService.moveUploadTarget',
+      message: 'Upload uuid matched an item at a different key; treated as move',
+      data: {
+        id_user: user.id_user,
+        uuid: incoming.uuid,
+        oldKey: existing.key,
+        newKey,
+      },
+    });
+
+    return { item: moved.item, conflicts: await this.settleMerges(user, moved.merges) };
   }
 
   async deleteObject(user: User, params: LibraryItem): Promise<string[]> {
@@ -861,8 +942,9 @@ export class LibraryService {
   async moveLibraryObject(
     user: User,
     params: { origin: string; destination: string },
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<MoveResult> {
     const trx = await this.db.transaction();
+    let rewrite: KeyRewriteResult | null = null;
     try {
       // Sanitize paths to handle whitespace issues in folder names
       const origin = sanitizeLibraryPath(params.origin);
@@ -871,7 +953,7 @@ export class LibraryService {
       // If origin and destination are the same, return early
       if (origin === destinationPathFolder) {
         await trx.commit();
-        return [];
+        return { moved: [], conflicts: [] };
       }
 
       /// Verify destination folder if not moving to the library
@@ -950,7 +1032,7 @@ export class LibraryService {
         if (destinationObj.length === 1) {
           // Item already moved to destination, return empty array
           await trx.commit();
-          return [];
+          return { moved: [], conflicts: [] };
         }
 
         // Neither at the origin nor at the destination: deleted (nothing to
@@ -958,19 +1040,18 @@ export class LibraryService {
         // the destination folder created above was only for this move.
         await this.confirmDeleted(user, { key: origin }, trx);
         await trx.rollback();
-        return [];
+        return { moved: [], conflicts: [] };
       }
-      const dbMoved = await this._libraryDB.moveFiles(
+      rewrite = await this._libraryDB.moveFiles(
         user.id_user,
         origin,
         destinationPathFolder,
         trx,
       );
 
-      await this.processMovedFiles(user, dbMoved, trx);
+      await this.processMovedFiles(user, rewrite?.moved, trx);
 
       await trx.commit();
-      return dbMoved;
     } catch (err) {
       await trx?.rollback();
       this._logger.log({
@@ -981,13 +1062,16 @@ export class LibraryService {
       if (err instanceof ApiError || err instanceof LibraryLookupError) throw err;
       throw Error(err);
     }
+    // A same-kind item already at a destination key merged into it
+    return { moved: rewrite.moved, conflicts: await this.settleMerges(user, rewrite.merges) };
   }
 
   async moveLibraryObjectByUuid(
     user: User,
     params: { origin: string; destination: string },
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<MoveResult> {
     const trx = await this.db.transaction();
+    let rewrite: KeyRewriteResult | null = null;
     try {
       const [originDB] = this.requireLookup(
         await this._libraryDB.getLibraryByUuid(
@@ -1018,7 +1102,7 @@ export class LibraryService {
           trx,
         );
         await trx.commit();
-        return [];
+        return { moved: [], conflicts: [] };
       }
 
       if (destinationDB) {
@@ -1039,20 +1123,19 @@ export class LibraryService {
       // If origin and destination are the same, return early
       if (originDB.key === expectedDestinationPath) {
         await trx.commit();
-        return [];
+        return { moved: [], conflicts: [] };
       }
 
-      const dbMoved = await this._libraryDB.moveFiles(
+      rewrite = await this._libraryDB.moveFiles(
         user.id_user,
         originDB.key,
         destinationDB?.key || '',
         trx,
       );
 
-      await this.processMovedFiles(user, dbMoved, trx);
+      await this.processMovedFiles(user, rewrite?.moved, trx);
 
       await trx.commit();
-      return dbMoved;
     } catch (err) {
       await trx?.rollback();
       this._logger.log({
@@ -1063,10 +1146,16 @@ export class LibraryService {
       if (err instanceof ApiError || err instanceof LibraryLookupError) throw err;
       throw Error(err);
     }
+    // A same-kind item already at a destination key merged into it
+    return {
+      moved: rewrite.moved,
+      conflicts: await this.settleMerges(user, rewrite.merges, [params.origin]),
+    };
   }
 
-  async deleteFolderMoving(user: User, folderPath: string): Promise<boolean> {
+  async deleteFolderMoving(user: User, folderPath: string): Promise<ItemMatchPayload[]> {
     const trx = await this.db.transaction();
+    let rewrite: KeyRewriteResult | null = null;
     // Sanitize path to handle whitespace issues in folder names
     const sanitizedFolderPath = sanitizeLibraryPath(folderPath);
     try {
@@ -1082,7 +1171,7 @@ export class LibraryService {
       if (!folderDB[0]) {
         // Folder no longer exists: removing it again is already done
         await trx.commit();
-        return true;
+        return [];
       }
       const folderDeleted = await this._libraryDB.deleteLibrary(
         {
@@ -1095,7 +1184,8 @@ export class LibraryService {
       if (!folderDeleted) {
         throw Error('folder not deleted');
       }
-      const dbMoved = await this._libraryDB.moveFilesUp(
+      // A child landing on a same-kind item in the parent merges into it
+      rewrite = await this._libraryDB.moveFilesUp(
         user.id_user,
         sanitizedFolderPath,
         trx,
@@ -1103,7 +1193,7 @@ export class LibraryService {
 
       // moveFilesUp returns old_key, so the legacy-book S3 relocation is the
       // same shared path every other move flow uses
-      await this.processMovedFiles(user, dbMoved, trx);
+      await this.processMovedFiles(user, rewrite?.moved, trx);
 
       const keyPath = `${folderDB[0].key}/`;
       const folderKey = `${storagePrefix}/${folderDB[0].source_path || keyPath}`;
@@ -1113,7 +1203,6 @@ export class LibraryService {
       }
 
       await trx.commit();
-      return true;
     } catch (err) {
       await trx?.rollback();
       this._logger.log({
@@ -1124,6 +1213,7 @@ export class LibraryService {
       if (err instanceof LibraryLookupError) throw err;
       throw Error(err.message);
     }
+    return this.settleMerges(user, rewrite.merges);
   }
 
   /**
@@ -1353,8 +1443,9 @@ export class LibraryService {
   async renameLibraryObject(
     user: User,
     params: { item: LibraryItemDB; newName: string },
-  ): Promise<LibraryItemMovedDB[]> {
+  ): Promise<MoveResult> {
     const trx = await this.db.transaction();
+    let rewrite: KeyRewriteResult | null = null;
     try {
       const { item, newName } = params;
       const itemDb = await this._libraryDB.renameItemTitle(
@@ -1367,99 +1458,28 @@ export class LibraryService {
       );
       if (parseInt(item.type) === parseInt(LibraryItemType.BOOK)) {
         await trx.commit();
-        return [
-          {
-            id_library_item: itemDb[0].id_library_item,
-            key: itemDb[0].key,
-            old_key: itemDb[0].key,
-            type: itemDb[0].type,
-            original_filename: itemDb[0].original_filename,
-          },
-        ];
+        return {
+          moved: [
+            {
+              id_library_item: itemDb[0].id_library_item,
+              key: itemDb[0].key,
+              old_key: itemDb[0].key,
+              type: itemDb[0].type,
+              original_filename: itemDb[0].original_filename,
+            },
+          ],
+          conflicts: [],
+        };
       }
       const keyFolders = item.key.split('/');
       const samePrefix = keyFolders.slice(0, keyFolders.length - 1).join('/');
       const destinationPathFolder = `${
         samePrefix === '' ? '' : `${samePrefix}/`
       }${newName}`;
-      const destinationDB = await this._libraryDB.getLibrary(
-        user.id_user,
-        destinationPathFolder,
-        { exactly: true },
-        trx,
-      );
-      /// Handle destination folder exists - merge or soft delete origin
-      if (!!destinationDB.length) {
-        const destination = destinationDB[0];
 
-        // Check if destination is empty (duration='0' or details='0 Files')
-        const isDestinationEmpty =
-          destination.duration === '0' || destination.details === '0 Files';
-
-        // Check if origin has meaningful data
-        const originHasData =
-          item.duration !== '0' && item.details !== '0 Files';
-
-        // Only merge if destination is empty AND origin has data
-        if (isDestinationEmpty && originHasData) {
-          // Merge: Update destination with origin's data
-          await this._libraryDB.updateFolderMergeFields(
-            {
-              id_library_item: destination.id_library_item,
-              duration: item.duration,
-              details: item.details,
-              actual_time: item.actual_time,
-              percent_completed: item.percent_completed,
-              last_play_date: item.last_play_date,
-            },
-            trx,
-          );
-        }
-
-        // Check for nested children and update their keys
-        const nestedChildren = await this._libraryDB.getNestedObjects(
-          user.id_user,
-          item.key,
-          trx,
-        );
-
-        let movedChildren: LibraryItemMovedDB[] = [];
-
-        if (nestedChildren.length > 0) {
-          // Children only: renaming the origin row here would collide it onto
-          // the destination key, deactivating the very folder we just merged
-          // into. The origin row is soft-deleted below instead.
-          movedChildren = await this._libraryDB.moveFolderChildren(
-            user.id_user,
-            item.key,
-            destination.key,
-            trx,
-          );
-
-          // Process moved children (handle storage operations)
-          await this.processMovedFiles(user, movedChildren, trx);
-        }
-
-        // Always soft delete origin folder when destination exists
-        await this._libraryDB.softDeleteItem(item.id_library_item, trx);
-
-        await trx.commit();
-
-        // Return destination data along with moved children
-        return [
-          {
-            id_library_item: destination.id_library_item,
-            key: destination.key,
-            old_key: item.key,
-            type: destination.type,
-            original_filename: destination.original_filename,
-            source_path: destination.source_path,
-          },
-          ...movedChildren,
-        ];
-      }
-
-      const dbMoved = await this._libraryDB.renameFiles(
+      // Renaming onto an existing folder or bound book merges into it, its
+      // contents one level down (docs/same-name-merges.md)
+      rewrite = await this._libraryDB.renameFiles(
         user.id_user,
         item.key,
         destinationPathFolder,
@@ -1467,10 +1487,9 @@ export class LibraryService {
       );
 
       // Process moved files (handle storage operations)
-      await this.processMovedFiles(user, dbMoved, trx);
+      await this.processMovedFiles(user, rewrite?.moved, trx);
 
       await trx.commit();
-      return dbMoved;
     } catch (err) {
       await trx?.rollback();
       this._logger.log({
@@ -1480,6 +1499,7 @@ export class LibraryService {
       });
       throw Error(err);
     }
+    return { moved: rewrite.moved, conflicts: await this.settleMerges(user, rewrite.merges) };
   }
 
   /**
@@ -1598,12 +1618,12 @@ export class LibraryService {
   // Private helper — moves storage files for library items that were moved in the DB
   private async processMovedFiles(
     user: User,
-    movedFiles: LibraryItemMovedDB[],
+    movedFiles: LibraryItemMovedDB[] | null | undefined,
     trx: Knex.Transaction,
   ): Promise<void> {
     if (!movedFiles) {
-      // The key-rewrite wrappers (moveFiles/renameFiles/moveFilesUp/
-      // moveFolderChildren) return null on error after logging; throw a real
+      // The key-rewrite wrappers (moveFiles/renameFiles/moveFilesUp) return
+      // null on error after logging; throw a real
       // message here instead of letting `.length` below produce an opaque
       // TypeError, so the caller's rollback logs the actual failure point
       throw new Error(

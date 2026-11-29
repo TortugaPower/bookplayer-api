@@ -64,7 +64,7 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         type: 0,
       });
 
-      const moved = await service.moveLibraryObject(user as any, {
+      const { moved } = await service.moveLibraryObject(user as any, {
         origin: 'Series',
         destination: '0_FINISHED',
       });
@@ -194,11 +194,11 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         key: '0_FINISHED/Book.m4b',
       });
 
-      const moved = await service.moveLibraryObject(user as any, {
+      const result = await service.moveLibraryObject(user as any, {
         origin: 'Book.m4b',
         destination: '0_FINISHED',
       });
-      expect(moved).toEqual([]);
+      expect(result).toEqual({ moved: [], conflicts: [] });
     });
 
     it('rejects a book as destination', async () => {
@@ -523,13 +523,13 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         .where({ id_library_item: book.id_library_item })
         .first();
 
-      const result = await service.renameLibraryObject(user as any, {
+      const { moved } = await service.renameLibraryObject(user as any, {
         item: itemDb,
         newName: 'Better Title',
       });
 
-      expect(result[0].key).toBe('Book.m4b');
-      expect(result[0].old_key).toBe('Book.m4b');
+      expect(moved[0].key).toBe('Book.m4b');
+      expect(moved[0].old_key).toBe('Book.m4b');
       const after = await trx('library_items')
         .where({ id_library_item: book.id_library_item })
         .first();
@@ -602,7 +602,7 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
       ).rejects.toThrow('key rewrite failed');
     });
 
-    it('merges into an existing empty destination folder and soft-deletes the origin', async () => {
+    it('merges into an existing empty destination folder: it keeps its uuid and takes the totals', async () => {
       const trx = getTestTransaction();
       const user = await createTestUser(trx);
       const origin = await createTestLibraryItem(trx, {
@@ -628,14 +628,15 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         .where({ id_library_item: origin.id_library_item })
         .first();
 
-      const result = await service.renameLibraryObject(user as any, {
+      const { moved, conflicts } = await service.renameLibraryObject(user as any, {
         item: itemDb,
         newName: 'New Folder',
       });
 
-      expect(result[0].id_library_item).toBe(destination.id_library_item);
-      expect(result[0].key).toBe('New Folder');
-      expect(result[0].old_key).toBe('Old Folder');
+      // docs/same-name-merges.md: the folder already there survives, the
+      // renamed one merges into it and its children move in
+      expect(moved.map((m) => m.key)).toEqual(['New Folder/a.m4b']);
+      expect(conflicts).toEqual([{ key: origin.uuid, uuid: destination.uuid }]);
 
       const originAfter = await trx('library_items')
         .where({ id_library_item: origin.id_library_item })
@@ -647,8 +648,10 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         .where({ id_library_item: destination.id_library_item })
         .first();
       expect(originAfter.active).toBe(false);
+      expect(originAfter.uuid).toBeNull();
       expect(childAfter.key).toBe('New Folder/a.m4b');
       expect(destAfter.active).toBe(true);
+      expect(destAfter.uuid).toBe(destination.uuid);
       expect(destAfter.duration).toBe('120');
     });
   });
@@ -671,8 +674,8 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         key: '0_TBR/Series/b.m4b',
       });
 
-      const ok = await service.deleteFolderMoving(user as any, '0_TBR/Series');
-      expect(ok).toBe(true);
+      const conflicts = await service.deleteFolderMoving(user as any, '0_TBR/Series');
+      expect(conflicts).toEqual([]);
 
       const folderAfter = await trx('library_items')
         .where({ id_library_item: folder.id_library_item })
@@ -709,7 +712,7 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
       expect(childAfter.key).toBe('a.m4b');
     });
 
-    it('deactivates an occupant already sitting at a promoted key', async () => {
+    it('merges a promoted child into the same-kind item already at its key', async () => {
       const trx = getTestTransaction();
       const user = await createTestUser(trx);
       await createTestLibraryItem(trx, {
@@ -726,7 +729,7 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
         key: 'a.m4b',
       });
 
-      await service.deleteFolderMoving(user as any, 'Series');
+      const conflicts = await service.deleteFolderMoving(user as any, 'Series');
 
       const childAfter = await trx('library_items')
         .where({ id_library_item: child.id_library_item })
@@ -734,10 +737,12 @@ describe('LibraryService — path-mutating flows (move / rename / folder_in_out)
       const occupantAfter = await trx('library_items')
         .where({ id_library_item: occupant.id_library_item })
         .first();
-      expect(childAfter.key).toBe('a.m4b');
-      expect(childAfter.active).toBe(true);
-      expect(occupantAfter.active).toBe(false);
-      expect(occupantAfter.uuid).toBeNull();
+      // docs/same-name-merges.md: the item already there survives
+      expect(occupantAfter.active).toBe(true);
+      expect(occupantAfter.uuid).toBe(occupant.uuid);
+      expect(childAfter.active).toBe(false);
+      expect(childAfter.uuid).toBeNull();
+      expect(conflicts).toEqual([{ key: child.uuid, uuid: occupant.uuid }]);
     });
 
     it('moves the S3 object for a legacy child book (source_path null) using its pre-move key', async () => {

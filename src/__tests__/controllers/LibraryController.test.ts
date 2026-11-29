@@ -283,7 +283,7 @@ describe('LibraryController — legacy routes naming a missing item', () => {
   it('POST /rename answers success for a deleted folder and 404 for one that never existed', async () => {
     const res = makeRes();
     await controller.renameLibraryObject(request({ uuid, relativePath: 'Series', newName: 'New' }), res);
-    expect(res.json).toHaveBeenCalledWith({ content: [] });
+    expect(res.json).toHaveBeenCalledWith({ content: [], conflicts: [] });
     expect(libraryService.renameLibraryObject).not.toHaveBeenCalled();
 
     libraryService.confirmDeleted.mockRejectedValue(notFound);
@@ -297,7 +297,7 @@ describe('LibraryController — legacy routes naming a missing item', () => {
       const res = makeRes();
       await controller.deleteFolderMoving(request({ uuid, relativePath: 'Series' }), res);
 
-      expect(res.json).toHaveBeenCalledWith({ success: true });
+      expect(res.json).toHaveBeenCalledWith({ success: true, conflicts: [] });
       expect(libraryService.confirmDeleted).not.toHaveBeenCalled();
       expect(libraryService.deleteFolderMoving).not.toHaveBeenCalled();
     });

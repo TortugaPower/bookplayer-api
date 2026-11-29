@@ -372,3 +372,30 @@ export interface PutObjectResult {
   content: LibraryItem | null;
   conflicts: ItemMatchPayload[];
 }
+
+/**
+ * One same-kind clash a key rewrite resolved by merging the arriving row into
+ * the row already at its key (docs/same-name-merges.md).
+ */
+export interface KeyRewriteMerge {
+  fromId: number;
+  /** The merged-away row's uuid: now a pointer, or the uuid the survivor took when it had none */
+  fromUuid: string | null;
+  intoId: number;
+  intoUuid: string | null;
+  /** Whether `fromUuid` was recorded as a pointer (both rows had a uuid) */
+  pointer: boolean;
+  /** The merged-away book's object, relative to the user's storage prefix, to delete once committed */
+  staleFile: string | null;
+}
+
+export interface KeyRewriteResult {
+  moved: LibraryItemMovedDB[];
+  merges: KeyRewriteMerge[];
+}
+
+/** A move, rename or folder_in_out: the rows it rewrote, and its merges in the POST /uuids shape */
+export interface MoveResult {
+  moved: LibraryItemMovedDB[];
+  conflicts: ItemMatchPayload[];
+}

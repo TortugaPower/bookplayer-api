@@ -24,7 +24,7 @@ device still holds the erased uuid the same way.
 
 ## The rule
 
-Decided with the maintainer from 2026-11-25 to 2026-11-27.
+Decided with the maintainer from 2026-11-25 to 2026-11-29.
 
 - **The item already at the key survives and keeps its uuid.** Other devices already know it, so only the
   device that caused the clash has to change, and it is online and getting the reply.
@@ -38,7 +38,11 @@ Decided with the maintainer from 2026-11-25 to 2026-11-27.
   such as `Audiobook/Track 01.mp3`) therefore can't be undone; accepted on 2026-11-26.
 - **Progress:** the most recently played position wins, the rule `withoutStaleProgress` already applies
   between devices.
-- **Bookmarks:** both items' bookmarks are kept on the survivor.
+- **Bookmarks:** both items' bookmarks are kept on the survivor; where both have one at the same time, the
+  survivor's stays.
+- **External links** (Jellyfin, Audiobookshelf, Hardcover): the arriving item's active links move to the
+  survivor, except one the survivor already has for the same provider item (decided 2026-11-29). Dropping
+  them would stop progress reaching the media server until the customer re-links.
 - **Replies list the merges** (`your uuid X is now Y`, in the `POST /uuids` conflict shape), and the
   apps switch to the survivor's uuid.
 - **A book and a container never merge.** They can't be one item, and this design adds nothing for that
@@ -91,7 +95,7 @@ uuid. The app's stuck move then finds the book already in place and succeeds.
 
 1. **Pointers and lookups** (shipped): the table, and the lookups, update and delete above following
    pointers.
-2. **Upload records merges** (this change): when `PUT /` lands on a key another item holds
+2. **Upload records merges** (shipped): when `PUT /` lands on a key another item holds
    (`LibraryService.mergeUploadIntoOccupant`):
    - same kind (book and book, or two containers) under a uuid with no active row of its own: the upload
      merges in. The pointer is recorded (a retry re-records it), the upload's listening state replaces
@@ -100,15 +104,32 @@ uuid. The app's stuck move then finds the book already in place and succeeds.
      answers with and both apps already apply. Every other `PUT /` answers `conflicts: []`;
    - a row from before uuids has none to keep, so an upload of the same kind gives it its uuid, as
      `POST /uuids` does;
-   - a book against a container, or an uploaded uuid that has an active row elsewhere (a move onto a
-     taken key, step 3), keeps today's behavior.
+   - an uploaded uuid that has an active row of its own elsewhere is a move onto a taken key: since
+     step 3, that row merges in with its contents (`LibraryDB.mergeItemInto`);
+   - a book against a container keeps today's behavior.
+
+   A merged device is still given an upload link when the survivor's file isn't stored yet. If the other
+   device is uploading the same book at that moment, each `/upload/start` cancels the other's upload (one
+   open upload per book, `docs/multipart-uploads.md`) until a 3-restart budget runs out; then one upload
+   completes and the other device finds the file on its next start. Accepted on 2026-11-29: no such overlap
+   showed up in a month of clashes, and nothing is lost.
 
    `POST /uuids` records no pointer (decided 2026-11-27): both apps already move their library and
    queued tasks to the uuid its conflicts name, so nothing would ever use one, and it is sent paths
    without item kinds, so it could record a book-vs-container pointer.
-3. **One rule for key rewrites:** move, rename, `folder_in_out` and upload-as-move stop choosing a
-   `collisionWinner`; a clash between items of the same kind becomes a merge into the occupant, applying
-   the rule above. A book meeting a container keeps today's behavior.
+3. **One rule for key rewrites** (this change): every key rewrite goes through
+   `LibraryDB.rewriteKeyPrefix`. A row landing on a key the same kind of item holds merges into it
+   (`mergeRowInto`): pointers into it and its own uuid point at the survivor, bookmarks and links move,
+   the later play wins, its file is taken when the survivor has none, and otherwise deleted after commit
+   (`LibraryService.settleMerges`). Its children are rewritten in the same pass, so a container's contents
+   merge one level down. A book meeting a container keeps each caller's previous winner: the arriving item
+   for move, rename and `folder_in_out`, the occupant for upload-as-move. `/move`, `/rename` and
+   `/folder_in_out` answer `conflicts` like `PUT /`.
+
+   Renaming onto an existing folder used to have its own path: an empty-looking destination copied the
+   renamed folder's totals, and the renamed folder's children replaced same-named ones. It now follows
+   the rule; the one part kept is that a container that looks empty (`duration` `'0'` or `'0 Files'`, a
+   placeholder made on another device) takes the merged container's totals.
 4. **Apps:** iOS and Android adopt the survivor's uuid from each reply that lists a merge.
 
 There is no backfill: clashes from before step 2 are fixed by hand with the insert above (decided

@@ -113,24 +113,32 @@ describe('LibraryService.putObject — merging into the item at a taken key', ()
     expect(await pointers(owner.id_user)).toEqual([]);
   });
 
-  it('records no pointer for a uuid that has an active row of its own elsewhere', async () => {
+  it('merges the uuid\'s own row into the item at the key: a move onto a taken key', async () => {
+    // The app moved its copy locally onto a spot the other device's copy holds,
+    // and the move arrives as a re-upload at the new path
     const trx = getTestTransaction();
     const owner = await user();
-    await createTestLibraryItem(trx, {
+    const survivor = await createTestLibraryItem(trx, {
       user_id: owner.id_user,
       key: 'Dune.m4b',
       uuid: SURVIVOR,
     });
-    await createTestLibraryItem(trx, {
+    const ownRow = await createTestLibraryItem(trx, {
       user_id: owner.id_user,
       key: 'Old/Dune.m4b',
       uuid: ARRIVING_LOWER,
     });
 
-    const { conflicts } = await upload(owner, { relativePath: 'Dune.m4b', uuid: ARRIVING, type: 2 });
+    const { content, conflicts } = await upload(owner, { relativePath: 'Dune.m4b', uuid: ARRIVING, type: 2 });
 
-    expect(conflicts).toEqual([]);
-    expect(await pointers(owner.id_user)).toEqual([]);
+    expect(conflicts).toEqual([{ key: ARRIVING, uuid: SURVIVOR }]);
+    expect(content.uuid).toBe(SURVIVOR);
+    const ownAfter = await trx('library_items').where({ id_library_item: ownRow.id_library_item }).first();
+    expect(ownAfter.active).toBe(false);
+    expect(ownAfter.uuid).toBeNull();
+    expect(await pointers(owner.id_user)).toEqual([
+      expect.objectContaining({ merged_uuid: ARRIVING_LOWER, into_item_id: survivor.id_library_item }),
+    ]);
   });
 
   it('gives a row from before uuids the uploaded uuid instead of a pointer', async () => {

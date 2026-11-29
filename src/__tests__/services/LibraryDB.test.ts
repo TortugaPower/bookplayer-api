@@ -8,7 +8,7 @@ import {
   createTestLibraryItem,
 } from '../setup';
 
-describe('LibraryDB — source-wins merge on bulk key updates', () => {
+describe('LibraryDB — clashes on bulk key updates', () => {
   let db: LibraryDB;
 
   beforeEach(() => {
@@ -18,38 +18,66 @@ describe('LibraryDB — source-wins merge on bulk key updates', () => {
     mockLoggerService.log.mockClear();
   });
 
+  // Same kind of item at the destination key: the two are one item
+  // (docs/same-name-merges.md). The row already there survives with its uuid;
+  // the mover merges into it, deactivated with its uuid nulled and recorded as
+  // a pointer.
+  async function expectMerged(
+    trx: any,
+    mover: { id_library_item: number; uuid: string | null },
+    occupant: { id_library_item: number; key: string; uuid: string | null },
+    result: any,
+  ) {
+    const moverAfter = await trx('library_items').where({ id_library_item: mover.id_library_item }).first();
+    const occupantAfter = await trx('library_items').where({ id_library_item: occupant.id_library_item }).first();
+    expect(occupantAfter.active).toBe(true);
+    expect(occupantAfter.key).toBe(occupant.key);
+    expect(occupantAfter.uuid).toBe(occupant.uuid);
+    expect(moverAfter.active).toBe(false);
+    expect(moverAfter.uuid).toBeNull();
+    expect(result.merges).toEqual([
+      expect.objectContaining({
+        fromId: mover.id_library_item,
+        fromUuid: mover.uuid,
+        intoId: occupant.id_library_item,
+        pointer: true,
+      }),
+    ]);
+    const pointer = await trx('library_item_merges').where({ merged_uuid: mover.uuid }).first();
+    expect(pointer.into_item_id).toBe(occupant.id_library_item);
+  }
+
   describe('moveFiles', () => {
-    it('deactivates an existing destination row that collides with a mover, leaving the mover at the destination key', async () => {
-      // moveFiles(origin='Foo', destination='Bar') rewrites every active row
-      // whose key matches `Foo%` so that its key starts with `Bar/`. The
-      // mover's new key is `Bar/<origin-segment>/.../` (origin is nested
-      // INSIDE destination). Pre-existing rows at that destination key would
-      // trip the partial unique index; this test asserts they're deactivated.
+    it('merges a mover into the same kind of item already at its destination key', async () => {
+      // moveFiles(origin='Foo', destination='Bar') nests Foo inside Bar, so
+      // `Foo/book.m4b` heads to `Bar/Foo/book.m4b`, which another book holds.
       const trx = getTestTransaction();
       const user = await createTestUser(trx);
+      const mover = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Foo/book.m4b' });
+      const occupant = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Bar/Foo/book.m4b' });
 
-      const mover = await createTestLibraryItem(trx, {
-        user_id: user.id_user,
-        key: 'Foo/book.m4b',
-      });
-      const collider = await createTestLibraryItem(trx, {
-        user_id: user.id_user,
-        key: 'Bar/Foo/book.m4b',
-      });
+      const result = await db.moveFiles(user.id_user, 'Foo', 'Bar', trx);
 
-      await db.moveFiles(user.id_user, 'Foo', 'Bar', trx);
+      await expectMerged(trx, mover, occupant, result);
+    });
 
-      const moverAfter = await trx('library_items')
-        .where({ id_library_item: mover.id_library_item })
-        .first();
-      const colliderAfter = await trx('library_items')
-        .where({ id_library_item: collider.id_library_item })
-        .first();
+    it('keeps the mover and deactivates the occupant when a book meets a folder', async () => {
+      // A book and a container are never one item: moves keep their
+      // pre-merge rule, the mover wins
+      const trx = getTestTransaction();
+      const user = await createTestUser(trx);
+      const mover = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Foo/X' });
+      const occupant = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Bar/Foo/X', type: 0 });
 
-      expect(moverAfter.key).toBe('Bar/Foo/book.m4b');
+      const result = await db.moveFiles(user.id_user, 'Foo', 'Bar', trx);
+
+      const moverAfter = await trx('library_items').where({ id_library_item: mover.id_library_item }).first();
+      const occupantAfter = await trx('library_items').where({ id_library_item: occupant.id_library_item }).first();
+      expect(moverAfter.key).toBe('Bar/Foo/X');
       expect(moverAfter.active).toBe(true);
-      expect(colliderAfter.active).toBe(false);
-      expect(colliderAfter.uuid).toBeNull();
+      expect(occupantAfter.active).toBe(false);
+      expect(occupantAfter.uuid).toBeNull();
+      expect(result.merges).toEqual([]);
     });
 
     it('leaves non-colliding destination rows untouched', async () => {
@@ -81,67 +109,31 @@ describe('LibraryDB — source-wins merge on bulk key updates', () => {
   });
 
   describe('renameFiles', () => {
-    it('deactivates an existing destination row that collides with a renamed child', async () => {
-      // renameFiles(origin='Foo', destination='Bar') REPLACES the origin prefix
-      // with destination. `Foo/book.m4b` → `Bar/book.m4b`. A pre-existing
-      // `Bar/book.m4b` collides and must be deactivated under source-wins.
+    it('merges a renamed child into the same kind of item at its new key', async () => {
+      // renameFiles(origin='Foo', destination='Bar') REPLACES the prefix:
+      // `Foo/book.m4b` → `Bar/book.m4b`, which another book holds
       const trx = getTestTransaction();
       const user = await createTestUser(trx);
+      const mover = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Foo/book.m4b' });
+      const occupant = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Bar/book.m4b' });
 
-      const mover = await createTestLibraryItem(trx, {
-        user_id: user.id_user,
-        key: 'Foo/book.m4b',
-      });
-      const collider = await createTestLibraryItem(trx, {
-        user_id: user.id_user,
-        key: 'Bar/book.m4b',
-      });
+      const result = await db.renameFiles(user.id_user, 'Foo', 'Bar', trx);
 
-      await db.renameFiles(user.id_user, 'Foo', 'Bar', trx);
-
-      const moverAfter = await trx('library_items')
-        .where({ id_library_item: mover.id_library_item })
-        .first();
-      const colliderAfter = await trx('library_items')
-        .where({ id_library_item: collider.id_library_item })
-        .first();
-
-      expect(moverAfter.key).toBe('Bar/book.m4b');
-      expect(moverAfter.active).toBe(true);
-      expect(colliderAfter.active).toBe(false);
-      expect(colliderAfter.uuid).toBeNull();
+      await expectMerged(trx, mover, occupant, result);
     });
   });
 
   describe('moveFilesUp', () => {
-    it('deactivates a sibling at the parent level that collides with a promoted child', async () => {
-      // moveFilesUp removes one path segment. `Foo/book.m4b` → `book.m4b`.
-      // A pre-existing root-level `book.m4b` collides and must be deactivated.
+    it('merges a promoted child into the same kind of item in the parent', async () => {
+      // moveFilesUp removes one path segment: `Foo/book.m4b` → `book.m4b`
       const trx = getTestTransaction();
       const user = await createTestUser(trx);
+      const mover = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Foo/book.m4b' });
+      const occupant = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'book.m4b' });
 
-      const mover = await createTestLibraryItem(trx, {
-        user_id: user.id_user,
-        key: 'Foo/book.m4b',
-      });
-      const collider = await createTestLibraryItem(trx, {
-        user_id: user.id_user,
-        key: 'book.m4b',
-      });
+      const result = await db.moveFilesUp(user.id_user, 'Foo', trx);
 
-      await db.moveFilesUp(user.id_user, 'Foo', trx);
-
-      const moverAfter = await trx('library_items')
-        .where({ id_library_item: mover.id_library_item })
-        .first();
-      const colliderAfter = await trx('library_items')
-        .where({ id_library_item: collider.id_library_item })
-        .first();
-
-      expect(moverAfter.key).toBe('book.m4b');
-      expect(moverAfter.active).toBe(true);
-      expect(colliderAfter.active).toBe(false);
-      expect(colliderAfter.uuid).toBeNull();
+      await expectMerged(trx, mover, occupant, result);
     });
   });
 });
