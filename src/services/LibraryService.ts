@@ -637,12 +637,18 @@ export class LibraryService {
   }
 
   /**
-   * After a key rewrite that merged rows has committed: deletes the files the
-   * merged-away books no longer need (the survivor kept its own), and lists the
-   * merges that left a pointer in the POST /uuids shape. Uuids the request sent
-   * keep the spelling it used (iOS sends them uppercase), so the app finds its
-   * own as is; others are as stored. A file that can't be deleted is left
-   * behind: no row points at it any more.
+   * After a key rewrite that merged rows has committed: settles the files of
+   * merged-away books whose survivor was also marked as stored, and lists the
+   * merges that left a pointer in the POST /uuids shape. `synced` can be true
+   * with no object behind it (phantom rows), so the survivor's object is
+   * checked first:
+   * - it exists: the merged-away copy is redundant and deleted;
+   * - it's missing and the merged-away copy exists: the survivor takes that
+   *   copy instead, and nothing is deleted;
+   * - anything uncertain: nothing changes. A leaked object costs pennies, a
+   *   deleted only copy loses the book.
+   * Uuids the request sent keep the spelling it used (iOS sends them
+   * uppercase), so the app finds its own as is; others are as stored.
    */
   private async settleMerges(
     user: User,
@@ -653,18 +659,34 @@ export class LibraryService {
     if (stale.length > 0) {
       const storagePrefix = await this._prefix.getPrefix(user);
       for (const merge of stale) {
-        const deleted = await this._storage.deleteFile({
-          sourceKey: `${storagePrefix}/${merge.staleFile}`,
+        const survivorStored = await this._storage.fileExists({
+          key: `${storagePrefix}/${merge.survivorFile}`,
         });
-        if (!deleted) {
-          this._logger.log(
-            {
-              origin: 'LibraryService.settleMerges',
-              message: 'Could not delete the file of an item merged into another',
-              data: { id_user: user.id_user, fromId: merge.fromId, intoId: merge.intoId },
-            },
-            'warn',
-          );
+        if (survivorStored === true) {
+          const deleted = await this._storage.deleteFile({
+            sourceKey: `${storagePrefix}/${merge.staleFile}`,
+          });
+          if (!deleted) {
+            this._logger.log(
+              {
+                origin: 'LibraryService.settleMerges',
+                message: 'Could not delete the file of an item merged into another',
+                data: { id_user: user.id_user, fromId: merge.fromId, intoId: merge.intoId },
+              },
+              'warn',
+            );
+          }
+        } else if (survivorStored === false) {
+          const moverStored = await this._storage.fileExists({
+            key: `${storagePrefix}/${merge.staleFile}`,
+          });
+          if (moverStored === true) {
+            await this._libraryDB.setItemFile({
+              user_id: user.id_user,
+              id_library_item: merge.intoId,
+              source_path: merge.staleFile,
+            });
+          }
         }
       }
     }
@@ -1448,7 +1470,7 @@ export class LibraryService {
 
   async renameLibraryObject(
     user: User,
-    params: { item: LibraryItemDB; newName: string },
+    params: { item: LibraryItemDB; newName: string; sentUuid?: string },
   ): Promise<MoveResult> {
     const trx = await this.db.transaction();
     let rewrite: KeyRewriteResult | null = null;
@@ -1505,7 +1527,10 @@ export class LibraryService {
       });
       throw Error(err);
     }
-    return { moved: rewrite.moved, conflicts: await this.settleMerges(user, rewrite.merges) };
+    return {
+      moved: rewrite.moved,
+      conflicts: await this.settleMerges(user, rewrite.merges, [params.sentUuid]),
+    };
   }
 
   /**

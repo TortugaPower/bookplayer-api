@@ -35,7 +35,10 @@ Decided with the maintainer from 2026-11-25 to 2026-11-29.
   survivor; a child that clashes goes through the same rule one level down.
 - **Files:** the survivor keeps its file; if it has none yet, it takes the arriving item's. When both have
   one, the arriving copy's S3 object is deleted. A wrong merge (two different books with a generic name
-  such as `Audiobook/Track 01.mp3`) therefore can't be undone; accepted on 2026-11-26.
+  such as `Audiobook/Track 01.mp3`) therefore can't be undone; accepted on 2026-11-26. "Has one" is
+  checked in storage, not taken from `synced`, which can be true with no object behind it (phantom rows):
+  the arriving copy is deleted only once the survivor's object is confirmed; if the survivor's is missing,
+  the survivor takes the arriving copy; if storage can't tell, nothing is deleted.
 - **Progress:** the most recently played position wins, the rule `withoutStaleProgress` already applies
   between devices.
 - **Bookmarks:** both items' bookmarks are kept on the survivor; where both have one at the same time, the
@@ -130,7 +133,9 @@ uuid. The app's stuck move then finds the book already in place and succeeds.
    renamed folder's totals, and the renamed folder's children replaced same-named ones. It now follows
    the rule; the one part kept is that a container that looks empty (`duration` `'0'` or `'0 Files'`, a
    placeholder made on another device) takes the merged container's totals.
-4. **Apps:** iOS and Android adopt the survivor's uuid from each reply that lists a merge.
+4. **Apps:** iOS and Android adopt the survivor's uuid from each reply that lists a merge. A uuid the
+   request named comes back in the spelling the app sent; the contents of a merged folder come back as
+   stored (lowercase), so compare uuids without case.
 
 There is no backfill: clashes from before step 2 are fixed by hand with the insert above (decided
 2026-11-27). With uuid-based placement, the check that finds a clash changes from "same key" to "same name

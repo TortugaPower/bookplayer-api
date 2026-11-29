@@ -430,6 +430,7 @@ export class LibraryController {
       const { moved, conflicts } = await this._libraryService.renameLibraryObject(user, {
         item: itemDb,
         newName,
+        sentUuid: uuid,
       });
       // `conflicts`: renaming onto an existing folder merges into it
       return res.json({ content: moved, conflicts });

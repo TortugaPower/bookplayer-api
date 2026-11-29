@@ -164,13 +164,62 @@ describe('LibraryService — merging on key rewrites', () => {
     expect(links).toEqual(['hardcover:only-on-mover', 'jellyfin:shared']);
   });
 
-  it('deletes the mover file after the merge when both copies are stored', async () => {
+  // fileExists by object: the survivor's and the mover's
+  const storageHas = (survivor: boolean | null, mover: boolean | null) => {
+    (service as any)._storage.fileExists = jest.fn(async ({ key }: { key: string }) => {
+      if (key === 'test-prefix/root/survivor_Dune.m4b') return survivor;
+      if (key === 'test-prefix/root/mover_Dune.m4b') return mover;
+      return false;
+    });
+  };
+
+  it('deletes the mover file once the survivor file is confirmed in storage', async () => {
     const { user } = await seed();
+    storageHas(true, true);
 
     await service.moveLibraryObjectByUuid(user as any, { origin: MOVER, destination: FOLDER });
 
     expect(deleteFileMock).toHaveBeenCalledTimes(1);
     expect(deleteFileMock).toHaveBeenCalledWith({ sourceKey: 'test-prefix/root/mover_Dune.m4b' });
+  });
+
+  it('keeps the mover file and points the survivor at it when the survivor is marked stored but has no file', async () => {
+    // A phantom row: synced with no object behind it. Deleting the mover's
+    // copy would lose the only stored one
+    const { user, survivor } = await seed();
+    storageHas(false, true);
+
+    await service.moveLibraryObjectByUuid(user as any, { origin: MOVER, destination: FOLDER });
+
+    expect(deleteFileMock).not.toHaveBeenCalled();
+    const after = await row(survivor.id_library_item);
+    expect(after.source_path).toBe('root/mover_Dune.m4b');
+    expect(after.synced).toBe(true);
+  });
+
+  it('deletes nothing when storage cannot say whether the survivor file is there', async () => {
+    const { user, survivor } = await seed();
+    storageHas(null, true);
+
+    await service.moveLibraryObjectByUuid(user as any, { origin: MOVER, destination: FOLDER });
+
+    expect(deleteFileMock).not.toHaveBeenCalled();
+    expect((await row(survivor.id_library_item)).source_path).toBe('root/survivor_Dune.m4b');
+  });
+
+  it('answers a rename merge with the uuid in the spelling the app sent', async () => {
+    const trx = getTestTransaction();
+    const user = await createTestUser(trx);
+    const renamed = await createTestLibraryItem(trx, { user_id: user.id_user, key: 'Old', type: 0, uuid: MOVER });
+    await createTestLibraryItem(trx, { user_id: user.id_user, key: 'New', type: 0, uuid: SURVIVOR });
+
+    const { conflicts } = await service.renameLibraryObject(user as any, {
+      item: await row(renamed.id_library_item),
+      newName: 'New',
+      sentUuid: MOVER.toUpperCase(),
+    });
+
+    expect(conflicts).toEqual([{ key: MOVER.toUpperCase(), uuid: SURVIVOR }]);
   });
 
   it('gives a survivor without a file the mover file, and deletes nothing', async () => {

@@ -385,8 +385,15 @@ export interface KeyRewriteMerge {
   intoUuid: string | null;
   /** Whether `fromUuid` was recorded as a pointer (both rows had a uuid) */
   pointer: boolean;
-  /** The merged-away book's object, relative to the user's storage prefix, to delete once committed */
+  /**
+   * The merged-away book's object, relative to the user's storage prefix, when
+   * both rows are marked as stored: deleted once committed, but only after
+   * `survivorFile` is confirmed in storage (`synced` can be true with no
+   * object behind it)
+   */
   staleFile: string | null;
+  /** The survivor's object when `staleFile` is set */
+  survivorFile: string | null;
 }
 
 export interface KeyRewriteResult {

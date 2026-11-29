@@ -621,6 +621,7 @@ export class LibraryDB {
     }
 
     let staleFile: string | null = null;
+    let survivorFile: string | null = null;
     if (LibraryDB.isBook(mover.type)) {
       // A row from before source_path reads its object at its key
       const moverFile = mover.source_path || mover.key;
@@ -628,7 +629,9 @@ export class LibraryDB {
       if (mover.synced === true && occupant.synced !== true) {
         Object.assign(survivor, { source_path: moverFile, synced: true });
       } else if (mover.synced === true && moverFile !== occupantFile) {
+        // Only a candidate: the service checks the survivor's object exists
         staleFile = moverFile;
+        survivorFile = occupantFile;
       }
     } else if (LibraryDB.looksEmpty(occupant) && !LibraryDB.looksEmpty(mover)) {
       Object.assign(survivor, { duration: mover.duration, details: mover.details });
@@ -649,7 +652,32 @@ export class LibraryDB {
         .where({ user_id, id_library_item: intoId })
         .update({ ...survivor, updated_at: db.fn.now() });
     }
-    return { fromId, fromUuid: mover.uuid ?? null, intoId, intoUuid, pointer, staleFile };
+    return { fromId, fromUuid: mover.uuid ?? null, intoId, intoUuid, pointer, staleFile, survivorFile };
+  }
+
+  /**
+   * Points a book at another stored object: for a merge whose survivor turned
+   * out to have no object behind its `synced` flag while the merged-away copy
+   * had one. `false` when the write failed.
+   */
+  async setItemFile(
+    params: { user_id: number; id_library_item: number; source_path: string },
+    trx?: Knex.Transaction,
+  ): Promise<boolean> {
+    try {
+      const db = trx || this.db;
+      const updated = await db('library_items')
+        .where({ user_id: params.user_id, id_library_item: params.id_library_item, active: true })
+        .update({ source_path: params.source_path, synced: true, updated_at: db.fn.now() });
+      return updated === 1;
+    } catch (err) {
+      this._logger.log({
+        origin: 'LibraryDB.setItemFile',
+        message: err.message,
+        data: params,
+      });
+      return false;
+    }
   }
 
   async moveFiles(
