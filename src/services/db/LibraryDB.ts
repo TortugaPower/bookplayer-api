@@ -567,8 +567,9 @@ export class LibraryDB {
    * - its bookmarks and active external links, except where the occupant
    *   already has one at that time / for that provider item;
    * - its listening state, when the mover was played later;
-   * - its file, when the occupant has none yet. When both have one, the
-   *   mover's is returned as `staleFile` for the caller to delete once the
+   * - its file, when the occupant has none yet; when both have one, the
+   *   mover's is deleted. Neither happens here: the mover's file comes back
+   *   as `moverFile` for the caller to settle against storage once the
    *   transaction commits;
    * - for a container that looks empty (a placeholder made on another device),
    *   the mover's totals, as rename onto an existing folder always did.
@@ -620,18 +621,15 @@ export class LibraryDB {
       });
     }
 
-    let staleFile: string | null = null;
+    let moverFile: string | null = null;
     let survivorFile: string | null = null;
     if (LibraryDB.isBook(mover.type)) {
       // A row from before source_path reads its object at its key
-      const moverFile = mover.source_path || mover.key;
-      const occupantFile = occupant.source_path || occupant.key;
-      if (mover.synced === true && occupant.synced !== true) {
-        Object.assign(survivor, { source_path: moverFile, synced: true });
-      } else if (mover.synced === true && moverFile !== occupantFile) {
-        // Only a candidate: the service checks the survivor's object exists
-        staleFile = moverFile;
-        survivorFile = occupantFile;
+      const moverObject = mover.source_path || mover.key;
+      const occupantObject = occupant.source_path || occupant.key;
+      if (mover.synced === true && (occupant.synced !== true || moverObject !== occupantObject)) {
+        moverFile = moverObject;
+        survivorFile = occupant.synced === true ? occupantObject : null;
       }
     } else if (LibraryDB.looksEmpty(occupant) && !LibraryDB.looksEmpty(mover)) {
       Object.assign(survivor, { duration: mover.duration, details: mover.details });
@@ -652,7 +650,7 @@ export class LibraryDB {
         .where({ user_id, id_library_item: intoId })
         .update({ ...survivor, updated_at: db.fn.now() });
     }
-    return { fromId, fromUuid: mover.uuid ?? null, intoId, intoUuid, pointer, staleFile, survivorFile };
+    return { fromId, fromUuid: mover.uuid ?? null, intoId, intoUuid, pointer, moverFile, survivorFile };
   }
 
   /**

@@ -387,12 +387,13 @@ export interface KeyRewriteMerge {
   pointer: boolean;
   /**
    * The merged-away book's object, relative to the user's storage prefix, when
-   * both rows are marked as stored: deleted once committed, but only after
-   * `survivorFile` is confirmed in storage (`synced` can be true with no
-   * object behind it)
+   * that row was marked as stored. Only a candidate, settled once committed
+   * against storage (`synced` can be true with no object behind it): deleted
+   * when the survivor's object is there, taken by the survivor when the
+   * survivor has none and this one is there
    */
-  staleFile: string | null;
-  /** The survivor's object when `staleFile` is set */
+  moverFile: string | null;
+  /** The survivor's object when `moverFile` is set and the survivor was marked as stored */
   survivorFile: string | null;
 }
 

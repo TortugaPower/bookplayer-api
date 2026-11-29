@@ -222,15 +222,30 @@ describe('LibraryService — merging on key rewrites', () => {
     expect(conflicts).toEqual([{ key: MOVER.toUpperCase(), uuid: SURVIVOR }]);
   });
 
-  it('gives a survivor without a file the mover file, and deletes nothing', async () => {
+  it('gives a survivor without a file the mover file once it is confirmed in storage, and deletes nothing', async () => {
     const { trx, user, survivor } = await seed();
     await trx('library_items').where({ id_library_item: survivor.id_library_item }).update({ synced: false });
+    storageHas(false, true);
 
     await service.moveLibraryObjectByUuid(user as any, { origin: MOVER, destination: FOLDER });
 
     const after = await row(survivor.id_library_item);
     expect(after.source_path).toBe('root/mover_Dune.m4b');
     expect(after.synced).toBe(true);
+    expect(deleteFileMock).not.toHaveBeenCalled();
+  });
+
+  it('leaves a survivor without a file waiting for its own upload when the mover is marked stored but has no file', async () => {
+    // Marked synced, its device would never upload it again
+    const { trx, user, survivor } = await seed();
+    await trx('library_items').where({ id_library_item: survivor.id_library_item }).update({ synced: false });
+    storageHas(false, false);
+
+    await service.moveLibraryObjectByUuid(user as any, { origin: MOVER, destination: FOLDER });
+
+    const after = await row(survivor.id_library_item);
+    expect(after.source_path).toBe('root/survivor_Dune.m4b');
+    expect(after.synced).toBe(false);
     expect(deleteFileMock).not.toHaveBeenCalled();
   });
 

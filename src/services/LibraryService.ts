@@ -638,13 +638,14 @@ export class LibraryService {
 
   /**
    * After a key rewrite that merged rows has committed: settles the files of
-   * merged-away books whose survivor was also marked as stored, and lists the
-   * merges that left a pointer in the POST /uuids shape. `synced` can be true
-   * with no object behind it (phantom rows), so the survivor's object is
-   * checked first:
-   * - it exists: the merged-away copy is redundant and deleted;
-   * - it's missing and the merged-away copy exists: the survivor takes that
-   *   copy instead, and nothing is deleted;
+   * merged-away books that were marked as stored, and lists the merges that
+   * left a pointer in the POST /uuids shape. `synced` can be true with no
+   * object behind it (phantom rows), so storage decides, not the flags:
+   * - the survivor's object exists: the merged-away copy is redundant and
+   *   deleted;
+   * - the survivor has no object (none recorded, or missing) and the
+   *   merged-away copy exists: the survivor takes that copy, and nothing is
+   *   deleted;
    * - anything uncertain: nothing changes. A leaked object costs pennies, a
    *   deleted only copy loses the book.
    * Uuids the request sent keep the spelling it used (iOS sends them
@@ -655,16 +656,16 @@ export class LibraryService {
     merges: KeyRewriteMerge[],
     sentUuids: (string | undefined)[] = [],
   ): Promise<ItemMatchPayload[]> {
-    const stale = merges.filter((merge) => merge.staleFile);
-    if (stale.length > 0) {
+    const withFile = merges.filter((merge) => merge.moverFile);
+    if (withFile.length > 0) {
       const storagePrefix = await this._prefix.getPrefix(user);
-      for (const merge of stale) {
-        const survivorStored = await this._storage.fileExists({
-          key: `${storagePrefix}/${merge.survivorFile}`,
-        });
+      for (const merge of withFile) {
+        const survivorStored = merge.survivorFile
+          ? await this._storage.fileExists({ key: `${storagePrefix}/${merge.survivorFile}` })
+          : false;
         if (survivorStored === true) {
           const deleted = await this._storage.deleteFile({
-            sourceKey: `${storagePrefix}/${merge.staleFile}`,
+            sourceKey: `${storagePrefix}/${merge.moverFile}`,
           });
           if (!deleted) {
             this._logger.log(
@@ -678,13 +679,13 @@ export class LibraryService {
           }
         } else if (survivorStored === false) {
           const moverStored = await this._storage.fileExists({
-            key: `${storagePrefix}/${merge.staleFile}`,
+            key: `${storagePrefix}/${merge.moverFile}`,
           });
           if (moverStored === true) {
             await this._libraryDB.setItemFile({
               user_id: user.id_user,
               id_library_item: merge.intoId,
-              source_path: merge.staleFile,
+              source_path: merge.moverFile,
             });
           }
         }

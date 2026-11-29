@@ -37,8 +37,9 @@ Decided with the maintainer from 2026-11-25 to 2026-11-29.
   one, the arriving copy's S3 object is deleted. A wrong merge (two different books with a generic name
   such as `Audiobook/Track 01.mp3`) therefore can't be undone; accepted on 2026-11-26. "Has one" is
   checked in storage, not taken from `synced`, which can be true with no object behind it (phantom rows):
-  the arriving copy is deleted only once the survivor's object is confirmed; if the survivor's is missing,
-  the survivor takes the arriving copy; if storage can't tell, nothing is deleted.
+  the arriving copy is deleted only once the survivor's object is confirmed; if the survivor has none (not
+  yet uploaded, or missing), it takes the arriving copy only once that one is confirmed; if storage can't
+  tell, nothing changes.
 - **Progress:** the most recently played position wins, the rule `withoutStaleProgress` already applies
   between devices.
 - **Bookmarks:** both items' bookmarks are kept on the survivor; where both have one at the same time, the
