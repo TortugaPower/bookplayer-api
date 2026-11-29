@@ -249,10 +249,12 @@ export class LibraryController {
       const useUuids = (isValidUUID(origin) && isValidUUID(destination))
         || (isValidUUID(origin) && destination === '')
         || (isValidUUID(destination) && origin === '');
-      const content = useUuids
+      const { moved, conflicts } = useUuids
         ? await this._libraryService.moveLibraryObjectByUuid(user, params)
         : await this._libraryService.moveLibraryObject(user, params);
-      return res.json({ content });
+      // `conflicts` (POST /uuids shape): items that merged into a same-kind
+      // item already at their new key, whose uuid the app should take
+      return res.json({ content: moved, conflicts });
     } catch (err) {
       return this.sendLibraryError(res, err, 'LibraryController.moveLibraryObject', req);
     }
@@ -275,14 +277,15 @@ export class LibraryController {
         if (!item) {
           // Removing a folder that isn't there is already done, deleted or
           // not, as LibraryService.deleteFolderMoving answers for a path.
-          return res.json({ success: true });
+          return res.json({ success: true, conflicts: [] });
         }
         folderPath = item.key;
       } else if (!relativePath) {
         throw new Error('Invalid folder');
       }
-      const success = await this._libraryService.deleteFolderMoving(user, folderPath);
-      return res.json({ success });
+      // `conflicts`: children that merged into a same-kind item in the parent
+      const conflicts = await this._libraryService.deleteFolderMoving(user, folderPath);
+      return res.json({ success: true, conflicts });
     } catch (err) {
       return this.sendLibraryError(res, err, 'LibraryController.deleteFolderMoving', req);
     }
@@ -422,13 +425,15 @@ export class LibraryController {
       const itemDb = objectDB[0];
       if (!itemDb) {
         await this._libraryService.confirmDeleted(user, { uuid, key: cleanPath });
-        return res.json({ content: [] });
+        return res.json({ content: [], conflicts: [] });
       }
-      const content = await this._libraryService.renameLibraryObject(user, {
+      const { moved, conflicts } = await this._libraryService.renameLibraryObject(user, {
         item: itemDb,
         newName,
+        sentUuid: uuid,
       });
-      return res.json({ content });
+      // `conflicts`: renaming onto an existing folder merges into it
+      return res.json({ content: moved, conflicts });
     } catch (err) {
       return this.sendLibraryError(res, err, 'LibraryController.renameLibraryObject', req);
     }

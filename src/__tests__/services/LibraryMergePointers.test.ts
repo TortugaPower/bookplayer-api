@@ -296,7 +296,7 @@ describe('LibraryService — merged uuids', () => {
 
     await expect(
       service.moveLibraryObjectByUuid(user as any, { origin: OTHER, destination: MERGED }),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual({ moved: [], conflicts: [] });
     const after = await trx('library_items').where({ id_library_item: book.id_library_item }).first();
     expect(after.key).toBe('Part 1.m4b');
   });
