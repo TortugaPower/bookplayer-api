@@ -47,8 +47,9 @@ Decided with the maintainer from 2026-11-25 to 2026-11-29.
 - **External links** (Jellyfin, Audiobookshelf, Hardcover): the arriving item's active links move to the
   survivor, except one the survivor already has for the same provider item (decided 2026-11-29). Dropping
   them would stop progress reaching the media server until the customer re-links.
-- **Replies list the merges** (`your uuid X is now Y`, in the `POST /uuids` conflict shape), and the
-  apps switch to the survivor's uuid.
+- **Replies list the merges** (`your uuid X is now Y`, in the `POST /uuids` conflict shape). The apps
+  don't read them (decided 2026-11-29): each switches to the survivor's uuid on its own, and until then
+  the server resolves the old uuid through its pointer (step 4 below).
 - **A book and a container never merge.** They can't be one item, and this design adds nothing for that
   clash: no new error, no rename, no wrap. They clash only because the path is the key, so the clash goes
   away with uuid-based placement (items pointing at their parent's uuid instead of being keyed by path),
@@ -105,7 +106,7 @@ uuid. The app's stuck move then finds the book already in place and succeeds.
      merges in. The pointer is recorded (a retry re-records it), the upload's listening state replaces
      the survivor's only when it was played later, and the reply lists the merge as
      `conflicts: [{ key: <uuid as sent>, uuid: <the survivor's uuid> }]`, the shape `POST /uuids` already
-     answers with and both apps already apply. Every other `PUT /` answers `conflicts: []`;
+     answers with. Every other `PUT /` answers `conflicts: []`;
    - a row from before uuids has none to keep, so an upload of the same kind gives it its uuid, as
      `POST /uuids` does;
    - an uploaded uuid that has an active row of its own elsewhere is a move onto a taken key: since
@@ -121,7 +122,7 @@ uuid. The app's stuck move then finds the book already in place and succeeds.
    `POST /uuids` records no pointer (decided 2026-11-27): both apps already move their library and
    queued tasks to the uuid its conflicts name, so nothing would ever use one, and it is sent paths
    without item kinds, so it could record a book-vs-container pointer.
-3. **One rule for key rewrites** (this change): every key rewrite goes through
+3. **One rule for key rewrites** (shipped): every key rewrite goes through
    `LibraryDB.rewriteKeyPrefix`. A row landing on a key the same kind of item holds merges into it
    (`mergeRowInto`): pointers into it and its own uuid point at the survivor, bookmarks and links move,
    the later play wins, its file is taken when the survivor has none, and otherwise deleted after commit
@@ -134,8 +135,21 @@ uuid. The app's stuck move then finds the book already in place and succeeds.
    renamed folder's totals, and the renamed folder's children replaced same-named ones. It now follows
    the rule; the one part kept is that a container that looks empty (`duration` `'0'` or `'0 Files'`, a
    placeholder made on another device) takes the merged container's totals.
-4. **Apps:** iOS and Android adopt the survivor's uuid from each reply that lists a merge. A uuid the
-   request named comes back in the spelling the app sent; the contents of a merged folder come back as
+4. **Apps: not needed** (decided 2026-11-29). iOS, Android and the web app ignore `conflicts` and still
+   end up on the survivor's uuid:
+   - a listing finds each item it returns at the same path on the device (Android after first looking
+     for its uuid) and takes the server's uuid (iOS `LibraryService.updateInfo`, Android
+     `LibraryContentsSync.upsertItem`, web `fetchContents`), so a device switches the next time it lists
+     that folder;
+   - the weekly missing-items pass catches folders it never opens: a merged uuid reads `unknown` in
+     `/status`, so the item is matched by path through `POST /uuids` and takes the survivor's uuid.
+
+   Checked end to end on two iOS simulators against this server (#68): after a move merged one
+   device's folder into the other's, both showed one folder with the later progress, and listings gave
+   the moving device the survivor's uuids. Until a device switches, everything it sends under the old
+   uuid resolves through the pointer, so pointers must keep resolving for good, uuid-based placement
+   included. The replies keep `conflicts`, so an app can start reading them without a server change: a
+   uuid the request named comes back in the spelling the app sent, the contents of a merged folder as
    stored (lowercase), so compare uuids without case.
 
 There is no backfill: clashes from before step 2 are fixed by hand with the insert above (decided
