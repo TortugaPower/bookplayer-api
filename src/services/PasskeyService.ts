@@ -13,6 +13,7 @@ import { logger } from './LoggerService';
 import { PasskeyDB } from './db/PasskeyDB';
 import { UserDB } from './db/UserDB';
 import { SubscriptionService } from './SubscriptionService';
+import { parseWebAuthnWebOrigins } from '../utils/webauthnOrigins';
 import type {
   AuthMethod,
   PasskeyAuthOptionsResponse,
@@ -41,9 +42,16 @@ export class PasskeyService {
   // required at boot (config/envs.ts) and accepts a comma-separated list: with Play App
   // Signing the store build asserts with Google's app-signing cert while locally-signed
   // release builds assert with the upload cert — both need to be allowed.
+  // WEBAUTHN_WEB_ORIGINS (optional, comma-separated) adds web apps served elsewhere than
+  // https://<rp id>, e.g. https://web.bookplayer.app, which uses the parent domain as its
+  // RP ID so its passkeys are the same ones iOS and Android use (utils/webauthnOrigins.ts).
   private readonly expectedOrigins = [
     this.origin,
     ...this.androidReleaseHash!.split(',').map((hash) => hash.trim()).filter(Boolean),
+    ...parseWebAuthnWebOrigins(
+      process.env.WEBAUTHN_WEB_ORIGINS,
+      process.env.NODE_ENV === 'production',
+    ),
   ];
   private readonly challengeTTL = 300;
 

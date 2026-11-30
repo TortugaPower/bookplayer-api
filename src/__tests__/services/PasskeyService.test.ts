@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import moment from 'moment';
-import { randomUUID, randomBytes } from 'crypto';
+import { randomUUID, randomBytes, createHash, generateKeyPairSync, sign, KeyObject, webcrypto } from 'crypto';
+import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { PasskeyService } from '../../services/PasskeyService';
 import {
   getTestTransaction,
@@ -599,9 +600,36 @@ describe('PasskeyService', () => {
 
   describe('expectedOrigins', () => {
     const originalHash = process.env.ANDROID_RELEASE_HASH;
+    const originalWebOrigins = process.env.WEBAUTHN_WEB_ORIGINS;
+    const originalNodeEnv = process.env.NODE_ENV;
+
+    beforeEach(() => {
+      // Tests load the developer's .development.env; don't let its value leak in.
+      delete process.env.WEBAUTHN_WEB_ORIGINS;
+    });
 
     afterEach(() => {
       process.env.ANDROID_RELEASE_HASH = originalHash;
+      restoreEnv('WEBAUTHN_WEB_ORIGINS', originalWebOrigins);
+      process.env.NODE_ENV = originalNodeEnv;
+    });
+
+    it('should append WEBAUTHN_WEB_ORIGINS, trimmed and without empty entries', () => {
+      process.env.ANDROID_RELEASE_HASH = 'android:apk-key-hash:playSigningHash';
+      process.env.WEBAUTHN_WEB_ORIGINS = ' https://web.bookplayer.app, ,https://beta.bookplayer.app,';
+      process.env.NODE_ENV = 'production';
+      const svc = new PasskeyService();
+      expect((svc as any).expectedOrigins).toEqual([
+        `https://${process.env.WEBAUTHN_RP_ID}`,
+        'android:apk-key-hash:playSigningHash',
+        'https://web.bookplayer.app',
+        'https://beta.bookplayer.app',
+      ]);
+    });
+
+    it('should refuse to build with a malformed WEBAUTHN_WEB_ORIGINS entry', () => {
+      process.env.WEBAUTHN_WEB_ORIGINS = 'https://web.bookplayer.app/login';
+      expect(() => new PasskeyService()).toThrow('WEBAUTHN_WEB_ORIGINS');
     });
 
     it('should allow the web origin plus a single android hash', () => {
@@ -635,4 +663,169 @@ describe('PasskeyService', () => {
       ]);
     });
   });
+
+  // Real ceremonies against @simplewebauthn's verifier, signed by a software
+  // authenticator, so the origin check is the library's own and not a mock.
+  describe('web origins in ceremonies', () => {
+    // Jest's node sandbox doesn't expose Node's global Web Crypto, which the verifier uses.
+    if (!(globalThis as any).crypto?.subtle) {
+      Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+    }
+    const RP_ID = 'bookplayer.app';
+    const LISTED = 'https://web.bookplayer.app';
+    const UNLISTED = 'https://evil.bookplayer.app';
+    const saved = {
+      rpId: process.env.WEBAUTHN_RP_ID,
+      webOrigins: process.env.WEBAUTHN_WEB_ORIGINS,
+    };
+
+    let svc: PasskeyService;
+
+    beforeEach(() => {
+      process.env.WEBAUTHN_RP_ID = RP_ID;
+      process.env.WEBAUTHN_WEB_ORIGINS = LISTED;
+      svc = new PasskeyService();
+      (svc as any)._logger = mockLoggerService;
+      (svc as any).db = getTestTransaction();
+      (svc as any)._passkeyDB.db = getTestTransaction();
+      (svc as any)._passkeyDB._logger = mockLoggerService;
+      (svc as any)._userDB.db = getTestTransaction();
+      (svc as any)._userDB._logger = mockLoggerService;
+    });
+
+    afterEach(() => {
+      restoreEnv('WEBAUTHN_RP_ID', saved.rpId);
+      restoreEnv('WEBAUTHN_WEB_ORIGINS', saved.webOrigins);
+    });
+
+    const register = async (authenticator: SoftAuthenticator, origin: string, email: string) => {
+      const challenge = randomBytes(32);
+      await svc.storeChallenge({ challenge, email, challenge_type: 'registration' });
+      return svc.verifyRegistration({
+        email,
+        ...authenticator.attest(challenge.toString('base64url'), origin, RP_ID),
+      });
+    };
+
+    const authenticate = async (authenticator: SoftAuthenticator, origin: string) => {
+      const challenge = randomBytes(32);
+      await svc.storeChallenge({ challenge, challenge_type: 'authentication' });
+      return svc.verifyAuthentication(
+        authenticator.assert(challenge.toString('base64url'), origin, RP_ID),
+      );
+    };
+
+    it('should register a passkey from an origin listed in WEBAUTHN_WEB_ORIGINS', async () => {
+      const result = await register(new SoftAuthenticator(), LISTED, 'web@example.com');
+      expect(result.verified).toBe(true);
+      expect(result.user.email).toBe('web@example.com');
+    });
+
+    it('should reject a registration from an unlisted origin', async () => {
+      await expect(
+        register(new SoftAuthenticator(), UNLISTED, 'web@example.com'),
+      ).rejects.toThrow(`Unexpected registration response origin "${UNLISTED}"`);
+    });
+
+    it('should authenticate from an origin listed in WEBAUTHN_WEB_ORIGINS', async () => {
+      const authenticator = new SoftAuthenticator();
+      // Registered on the RP's own origin (as the apps' shared passkeys are), used from the web app.
+      await register(authenticator, `https://${RP_ID}`, 'shared@example.com');
+      const result = await authenticate(authenticator, LISTED);
+      expect(result.verified).toBe(true);
+      expect(result.user.email).toBe('shared@example.com');
+    });
+
+    it('should reject an authentication from an unlisted origin', async () => {
+      const authenticator = new SoftAuthenticator();
+      await register(authenticator, LISTED, 'shared@example.com');
+      await expect(authenticate(authenticator, UNLISTED)).rejects.toThrow(
+        `Unexpected authentication response origin "${UNLISTED}"`,
+      );
+    });
+  });
 });
+
+function restoreEnv(name: string, value: string | undefined) {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+/** A P-256 platform authenticator: "none" attestation, user present and verified. */
+class SoftAuthenticator {
+  private readonly credentialId = randomBytes(16);
+  private readonly privateKey: KeyObject;
+  private readonly publicJwk: { x: string; y: string };
+  private counter = 0;
+
+  constructor() {
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    this.privateKey = privateKey;
+    this.publicJwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+  }
+
+  attest(challenge: string, origin: string, rpId: string) {
+    const clientDataJSON = this.clientData('webauthn.create', challenge, origin);
+    const coseKey = isoCBOR.encode(
+      new Map<number, number | Uint8Array>([
+        [1, 2], // kty: EC2
+        [3, -7], // alg: ES256
+        [-1, 1], // crv: P-256
+        [-2, Buffer.from(this.publicJwk.x, 'base64url')],
+        [-3, Buffer.from(this.publicJwk.y, 'base64url')],
+      ]),
+    );
+    const idLength = Buffer.alloc(2);
+    idLength.writeUInt16BE(this.credentialId.length);
+    const authData = Buffer.concat([
+      this.authDataHeader(rpId, 0x45), // UP | UV | AT
+      Buffer.alloc(16), // aaguid
+      idLength,
+      this.credentialId,
+      Buffer.from(coseKey),
+    ]);
+    const attestationObject = isoCBOR.encode(
+      new Map<string, unknown>([
+        ['fmt', 'none'],
+        ['attStmt', new Map()],
+        ['authData', authData],
+      ]) as any,
+    );
+    return {
+      credential_id: this.credentialId.toString('base64url'),
+      attestation_object: Buffer.from(attestationObject).toString('base64url'),
+      client_data_json: clientDataJSON.toString('base64url'),
+      transports: ['internal'],
+    };
+  }
+
+  assert(challenge: string, origin: string, rpId: string) {
+    const clientDataJSON = this.clientData('webauthn.get', challenge, origin);
+    const authData = this.authDataHeader(rpId, 0x05); // UP | UV
+    const signature = sign(
+      'sha256',
+      Buffer.concat([authData, createHash('sha256').update(clientDataJSON).digest()]),
+      this.privateKey,
+    );
+    return {
+      credential_id: this.credentialId.toString('base64url'),
+      authenticator_data: authData.toString('base64url'),
+      client_data_json: clientDataJSON.toString('base64url'),
+      signature: signature.toString('base64url'),
+    };
+  }
+
+  private clientData(type: string, challenge: string, origin: string): Buffer {
+    return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
+  }
+
+  private authDataHeader(rpId: string, flags: number): Buffer {
+    const counter = Buffer.alloc(4);
+    counter.writeUInt32BE(++this.counter);
+    return Buffer.concat([
+      createHash('sha256').update(rpId).digest(),
+      Buffer.from([flags]),
+      counter,
+    ]);
+  }
+}
