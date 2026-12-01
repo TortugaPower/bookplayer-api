@@ -678,6 +678,7 @@ describe('MyService', () => {
 | `LOG_LEVEL` | debug / info / warn / error |
 | `REDIS_URL` | Redis connection URL |
 | `CORS_ORIGIN` | Allowed CORS origins |
+| `WEBAUTHN_WEB_ORIGINS` | Comma-separated web origins allowed to complete passkey ceremonies besides `https://<WEBAUTHN_RP_ID>` and `ANDROID_RELEASE_HASH`; production sets `https://web.bookplayer.app` (which keeps `WEBAUTHN_RP_ID=bookplayer.app`, so its passkeys are the ones iOS and Android use). Each entry must be a bare `https` origin (no path or trailing slash); `http://localhost:<port>` is allowed only outside production. A malformed entry fails the boot |
 | `UPLOAD_PART_URL_TTL_SECONDS` | Development only (ignored when `NODE_ENV=production`): multipart part-URL lifetime (default and max 604800), to test expired URLs |
 
 ## Common Tasks

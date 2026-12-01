@@ -1,6 +1,7 @@
 import path from 'path';
 import envSchema from 'env-schema';
 import S from 'fluent-json-schema';
+import { parseWebAuthnWebOrigins } from '../utils/webauthnOrigins';
 
 export const Envs = () => {
   const result = require('dotenv').config({
@@ -52,9 +53,17 @@ export const Envs = () => {
       .prop('APP_VERSION', S.string().required())
       .prop('WEBAUTHN_RP_ID', S.string())
       .prop('WEBAUTHN_RP_NAME', S.string())
+      // Optional, comma-separated: web origins allowed to complete passkey ceremonies
+      // besides https://<WEBAUTHN_RP_ID> (e.g. https://web.bookplayer.app).
+      .prop('WEBAUTHN_WEB_ORIGINS', S.string())
       .prop('ANDROID_RELEASE_HASH', S.string().required()),
   };
   envSchema(scheme);
+  // Fail the boot on a malformed entry rather than reject every web passkey ceremony.
+  parseWebAuthnWebOrigins(
+    process.env.WEBAUTHN_WEB_ORIGINS,
+    process.env.NODE_ENV === 'production',
+  );
 };
 
 export default Envs;
