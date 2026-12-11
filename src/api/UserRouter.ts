@@ -3,12 +3,27 @@ import { UserController } from '../controllers/UserController';
 import { SubscriptionController } from '../controllers/SubscriptionController';
 import { UserPreferencesController } from '../controllers/UserPreferencesController';
 import { authRateLimiter } from './middlewares/rateLimit';
-import { checkSubscription } from './middlewares/subscription';
+import { checkSubscription, requireSubscription } from './middlewares/subscription';
+import { IntegrationController } from '../controllers/IntegrationController';
+import { SubscriptionTierEnum } from '../types/user';
+import { validateBody } from '../validation/validate';
+import {
+  putIntegrationSchema,
+  deleteIntegrationSchema,
+} from '../validation/integration';
 
 const UserRouter = express.Router();
 const controller = new UserController();
 const subscription = new SubscriptionController();
 const preferences = new UserPreferencesController();
+const integrations = new IntegrationController();
+
+// Integration servers belong to streamed items, which only the cloud-data
+// tiers sync (same tiers as /v1/library).
+const requireCloudData = requireSubscription([
+  SubscriptionTierEnum.PRO,
+  SubscriptionTierEnum.LITE,
+]);
 
 UserRouter.get('/', (req, res, next) =>
   controller.getAuth(req, res).catch(next),
@@ -39,6 +54,15 @@ UserRouter.patch('/preferences', checkSubscription, (req, res, next) =>
 );
 UserRouter.delete('/preferences', checkSubscription, (req, res, next) =>
   preferences.deletePreferences(req, res).catch(next),
+);
+UserRouter.get('/integrations', checkSubscription, requireCloudData, (req, res, next) =>
+  integrations.getIntegrations(req, res).catch(next),
+);
+UserRouter.put('/integrations', checkSubscription, validateBody(putIntegrationSchema), requireCloudData, (req, res, next) =>
+  integrations.putIntegration(req, res).catch(next),
+);
+UserRouter.delete('/integrations', checkSubscription, validateBody(deleteIntegrationSchema), requireCloudData, (req, res, next) =>
+  integrations.deleteIntegration(req, res).catch(next),
 );
 
 export default UserRouter;

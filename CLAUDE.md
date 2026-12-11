@@ -345,7 +345,8 @@ npx knex migrate:rollback
 | POST | `/second_onboarding` | Onboarding flow | Yes |
 | POST | `/events` | Track user events | Yes |
 | POST | `/revenuecat` | Subscription webhook | Header |
-| DELETE | `/delete` | Delete account | Yes |
+| DELETE | `/delete` | Delete account (also removes saved integrations) | Yes |
+| GET / PUT / DELETE | `/integrations` | Saved integration servers (Audiobookshelf, Jellyfin, Hardcover, …): `hostId` (the one `external_resources` carry, not a foreign key), `providerName`, `url`, `port`, `username`, `headers`, so another device asks only for the password. PUT upserts by `hostId` and strips any password; headers are AES-256-GCM encrypted at rest with `INTEGRATIONS_ENCRYPTION_KEY` (`src/utils/integrationCrypto.ts`); DELETE `{ hostId }` succeeds when already gone. Subscription + PRO/LITE | Yes |
 
 ### Passkey Routes (`/v1/passkey`)
 
@@ -679,6 +680,7 @@ describe('MyService', () => {
 | `REDIS_URL` | Redis connection URL |
 | `CORS_ORIGIN` | Allowed CORS origins |
 | `WEBAUTHN_WEB_ORIGINS` | Comma-separated web origins allowed to complete passkey ceremonies besides `https://<WEBAUTHN_RP_ID>` and `ANDROID_RELEASE_HASH`; production sets `https://web.bookplayer.app` (which keeps `WEBAUTHN_RP_ID=bookplayer.app`, so its passkeys are the ones iOS and Android use). Each entry must be a bare `https` origin (no path or trailing slash); `http://localhost:<port>` is allowed only outside production. A malformed entry fails the boot |
+| `INTEGRATIONS_ENCRYPTION_KEY` | 32 bytes, base64 (`openssl rand -base64 32`): encrypts integrations' custom headers at rest. Required in production (the boot fails without it); elsewhere `/v1/user/integrations` answers 500 until it's set. Changing it makes stored headers unreadable |
 | `UPLOAD_PART_URL_TTL_SECONDS` | Development only (ignored when `NODE_ENV=production`): multipart part-URL lifetime (default and max 604800), to test expired URLs |
 
 ## Common Tasks

@@ -1,0 +1,80 @@
+import { describe, it, expect } from '@jest/globals';
+import {
+  putIntegrationSchema,
+  deleteIntegrationSchema,
+} from '../../validation/integration';
+
+const valid = {
+  hostId: 'host-1',
+  providerName: 'audiobookshelf',
+  url: 'https://abs.example.com',
+  port: 13378,
+  username: 'reader',
+  headers: { 'CF-Access-Client-Id': 'abc' },
+};
+
+describe('putIntegrationSchema', () => {
+  it('accepts a full body and strips a password or any other unknown key', () => {
+    const parsed = putIntegrationSchema.parse({
+      ...valid,
+      password: 'hunter2',
+      token: 'abc',
+    });
+
+    expect(parsed).toEqual(valid);
+    expect(parsed).not.toHaveProperty('password');
+    expect(parsed).not.toHaveProperty('token');
+  });
+
+  it('defaults port and username to null and headers to {}', () => {
+    const parsed = putIntegrationSchema.parse({
+      hostId: 'host-1',
+      providerName: 'hardcover',
+      url: 'https://api.hardcover.app/v1/graphql',
+    });
+
+    expect(parsed.port).toBeNull();
+    expect(parsed.username).toBeNull();
+    expect(parsed.headers).toEqual({});
+  });
+
+  it('turns an empty username into null', () => {
+    const parsed = putIntegrationSchema.parse({ ...valid, username: '  ' });
+    expect(parsed.username).toBeNull();
+  });
+
+  it.each([
+    ['a missing hostId', { ...valid, hostId: undefined }],
+    ['a blank hostId', { ...valid, hostId: '  ' }],
+    ['a missing providerName', { ...valid, providerName: undefined }],
+    ['a missing url', { ...valid, url: undefined }],
+    ['a non-http url', { ...valid, url: 'ftp://abs.example.com' }],
+    ['credentials in the url', { ...valid, url: 'https://me:pw@abs.example.com' }],
+    ['port 0', { ...valid, port: 0 }],
+    ['port 65536', { ...valid, port: 65536 }],
+    ['a fractional port', { ...valid, port: 80.5 }],
+    ['a string port', { ...valid, port: '80' }],
+    ['a non-string header value', { ...valid, headers: { 'X-Key': 1 } }],
+    ['an invalid header name', { ...valid, headers: { 'Bad Header': 'x' } }],
+    [
+      'too many headers',
+      {
+        ...valid,
+        headers: Object.fromEntries(
+          Array.from({ length: 33 }, (_, i) => [`X-H${i}`, 'v']),
+        ),
+      },
+    ],
+  ])('rejects %s', (_label, body) => {
+    expect(putIntegrationSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('deleteIntegrationSchema', () => {
+  it('requires a hostId', () => {
+    expect(deleteIntegrationSchema.safeParse({}).success).toBe(false);
+    expect(deleteIntegrationSchema.parse({ hostId: 'host-1', x: 1 })).toEqual({
+      hostId: 'host-1',
+    });
+  });
+});

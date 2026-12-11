@@ -75,6 +75,10 @@
           "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:APP_SECRET::"
         },
         {
+          "name": "INTEGRATIONS_ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:INTEGRATIONS_ENCRYPTION_KEY::"
+        },
+        {
           "name": "APP_VERSION",
           "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:APP_VERSION::"
         },

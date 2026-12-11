@@ -2,6 +2,7 @@ import path from 'path';
 import envSchema from 'env-schema';
 import S from 'fluent-json-schema';
 import { parseWebAuthnWebOrigins } from '../utils/webauthnOrigins';
+import { parseIntegrationsKey } from '../utils/integrationCrypto';
 
 export const Envs = () => {
   const result = require('dotenv').config({
@@ -56,9 +57,21 @@ export const Envs = () => {
       // Optional, comma-separated: web origins allowed to complete passkey ceremonies
       // besides https://<WEBAUTHN_RP_ID> (e.g. https://web.bookplayer.app).
       .prop('WEBAUTHN_WEB_ORIGINS', S.string())
+      // 32 bytes, base64: encrypts integrations' custom headers at rest
+      // (utils/integrationCrypto.ts). Required in production; elsewhere the
+      // integration routes answer 500 until it's set.
+      .prop('INTEGRATIONS_ENCRYPTION_KEY', S.string())
       .prop('ANDROID_RELEASE_HASH', S.string().required()),
   };
   envSchema(scheme);
+  // Fail the boot on a missing (production) or malformed key rather than on
+  // the first saved integration.
+  const integrationsKey = parseIntegrationsKey(
+    process.env.INTEGRATIONS_ENCRYPTION_KEY,
+  );
+  if (!integrationsKey && process.env.NODE_ENV === 'production') {
+    throw new Error('INTEGRATIONS_ENCRYPTION_KEY is required in production');
+  }
   // Fail the boot on a malformed entry rather than reject every web passkey ceremony.
   parseWebAuthnWebOrigins(
     process.env.WEBAUTHN_WEB_ORIGINS,

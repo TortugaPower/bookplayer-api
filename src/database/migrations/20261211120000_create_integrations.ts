@@ -1,0 +1,36 @@
+import { Knex } from 'knex';
+
+// Integration servers (Audiobookshelf, Jellyfin, Hardcover, …) a user has
+// connected, so another device can reconnect to the server a streamed item
+// lives on by asking only for the password. The password is never stored.
+//
+// `host_id` is the id the apps already give a server and store on its
+// `external_resources` rows; it is not a foreign key on purpose: a server can
+// be saved before any item on it is linked, and resources keep their host_id
+// when the server is removed.
+//
+// No foreign key to `users`, as in `library_item_merges`: adding one locks
+// `users` while the deploy's migration runs, and users are never hard-deleted.
+export async function up(knex: Knex): Promise<void> {
+  await knex.schema.createTable('integrations', function (table) {
+    table.increments('id');
+    table.integer('user_id').unsigned().notNullable();
+    table.string('host_id', 255).notNullable();
+    table.string('provider_name', 64).notNullable();
+    table.text('url').notNullable();
+    table.integer('port').nullable();
+    table.string('username', 255).nullable();
+    // Custom headers, AES-256-GCM encrypted by the API
+    // (utils/integrationCrypto.ts); null when there are none.
+    table.text('encrypted_headers').nullable();
+    table.boolean('active').notNullable().defaultTo(true);
+    table.timestamps(true, true);
+
+    // One row per server per user: saving a removed server again revives it.
+    table.unique(['user_id', 'host_id']);
+  });
+}
+
+export async function down(knex: Knex): Promise<void> {
+  await knex.schema.dropTableIfExists('integrations');
+}
