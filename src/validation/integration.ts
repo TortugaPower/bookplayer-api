@@ -24,8 +24,14 @@ const url = z
   .trim()
   .max(2048, 'url is too long')
   .url('url must be a valid http(s) URL')
+  // zod still runs refinements after `.url()` fails, so this must not throw.
   .refine((value) => {
-    const parsed = new URL(value);
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return false;
+    }
     return (
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
       !parsed.username &&

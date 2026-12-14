@@ -48,6 +48,8 @@ describe('putIntegrationSchema', () => {
     ['a blank hostId', { ...valid, hostId: '  ' }],
     ['a missing providerName', { ...valid, providerName: undefined }],
     ['a missing url', { ...valid, url: undefined }],
+    ['a url without a scheme', { ...valid, url: 'abs.example.com' }],
+    ['text that is not a url', { ...valid, url: 'not a url' }],
     ['a non-http url', { ...valid, url: 'ftp://abs.example.com' }],
     ['credentials in the url', { ...valid, url: 'https://me:pw@abs.example.com' }],
     ['port 0', { ...valid, port: 0 }],
