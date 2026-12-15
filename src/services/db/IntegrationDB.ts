@@ -10,6 +10,7 @@ import database from '../../database';
 import { logger } from '../LoggerService';
 
 export type IntegrationRow = {
+  uuid: string;
   host_id: string;
   provider_name: string;
   url: string;
@@ -20,6 +21,8 @@ export type IntegrationRow = {
 };
 
 export type IntegrationUpsert = {
+  // Omitted: the column default generates one.
+  uuid?: string;
   host_id: string;
   provider_name: string;
   url: string;
@@ -29,6 +32,7 @@ export type IntegrationUpsert = {
 };
 
 const COLUMNS = [
+  'uuid',
   'host_id',
   'provider_name',
   'url',
@@ -62,6 +66,54 @@ export class IntegrationDB {
     }
   }
 
+  // Any row, active or removed, so a re-added server keeps its uuid.
+  // `undefined` when there is none, `null` on error.
+  async getByHostId(
+    user_id: number,
+    host_id: string,
+    trx?: Knex.Transaction,
+  ): Promise<IntegrationRow | undefined | null> {
+    try {
+      const db = trx || this.db;
+      return await db('integrations')
+        .select(COLUMNS)
+        .where({ user_id, host_id })
+        .first();
+    } catch (err) {
+      this._logger.log({
+        origin: 'IntegrationDB.getByHostId',
+        message: err.message,
+        data: { user_id, host_id },
+      });
+      return null;
+    }
+  }
+
+  // Any row, active or removed: the (user_id, uuid) unique covers both.
+  // `undefined` when there is none, `null` on error.
+  async getByUuid(
+    user_id: number,
+    uuid: string,
+    trx?: Knex.Transaction,
+  ): Promise<IntegrationRow | undefined | null> {
+    try {
+      const db = trx || this.db;
+      return await db('integrations')
+        .select(COLUMNS)
+        .where({ user_id, uuid })
+        .first();
+    } catch (err) {
+      this._logger.log({
+        origin: 'IntegrationDB.getByUuid',
+        message: err.message,
+        data: { user_id, uuid },
+      });
+      return null;
+    }
+  }
+
+  // The uuid is only written on insert: on conflict it isn't merged, so a
+  // server keeps the uuid it was first saved with.
   async upsert(
     user_id: number,
     integration: IntegrationUpsert,

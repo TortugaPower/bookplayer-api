@@ -346,7 +346,7 @@ npx knex migrate:rollback
 | POST | `/events` | Track user events | Yes |
 | POST | `/revenuecat` | Subscription webhook | Header |
 | DELETE | `/delete` | Delete account (also removes saved integrations) | Yes |
-| GET / PUT / DELETE | `/integrations` | Saved integration servers (Audiobookshelf, Jellyfin, Hardcover, …): `hostId` (the one `external_resources` carry, not a foreign key), `providerName`, `url`, `port`, `username`, `headers`, so another device asks only for the password. PUT upserts by `hostId` and strips any password; only header names are kept (values are blanked, so no secret is stored); DELETE `{ hostId }` succeeds when already gone. Subscription + PRO/LITE | Yes |
+| GET / PUT / DELETE | `/integrations` | Saved integration servers (Audiobookshelf, Jellyfin, Hardcover, …): a `uuid` the apps generate (as for library items; the API generates one when none is sent), kept from the first save and never changed — a later PUT answers the stored one for the app to adopt, and a uuid naming another of the user's servers is `409 uuid_conflict` — plus `hostId` (the one `external_resources` carry, not a foreign key), `providerName`, `url`, `port`, `username`, `headers`, so another device asks only for the password. PUT upserts by `hostId` and strips any password; only header names are kept (values are blanked, so no secret is stored); DELETE `{ hostId }` succeeds when already gone. Subscription + PRO/LITE | Yes |
 
 ### Passkey Routes (`/v1/passkey`)
 

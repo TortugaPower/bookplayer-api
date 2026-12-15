@@ -5,6 +5,7 @@ import {
 } from '../../validation/integration';
 
 const valid = {
+  uuid: '11111111-1111-4111-8111-111111111111',
   hostId: 'host-1',
   providerName: 'audiobookshelf',
   url: 'https://abs.example.com',
@@ -42,6 +43,7 @@ describe('putIntegrationSchema', () => {
       url: 'https://api.hardcover.app/v1/graphql',
     });
 
+    expect(parsed.uuid).toBeNull();
     expect(parsed.port).toBeNull();
     expect(parsed.username).toBeNull();
     expect(parsed.headers).toEqual({});
@@ -53,6 +55,7 @@ describe('putIntegrationSchema', () => {
   });
 
   it.each([
+    ['an invalid uuid', { ...valid, uuid: 'not-a-uuid' }],
     ['a missing hostId', { ...valid, hostId: undefined }],
     ['a blank hostId', { ...valid, hostId: '  ' }],
     ['a missing providerName', { ...valid, providerName: undefined }],

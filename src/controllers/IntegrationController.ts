@@ -7,12 +7,15 @@
  *
  *   200 — success
  *   403 — `req.user` missing
+ *   409 — PUT: the uuid already belongs to another of the user's servers
+ *         (`uuid_conflict`)
  *   422 — body failed validation (`invalid_request`, from `validateBody`)
  *   500 — failed DB read or write (the apps retry)
  */
 import { logger } from '../services/LoggerService';
 import { IntegrationService } from '../services/IntegrationService';
 import { IRequest, IResponse } from '../types/http';
+import { ApiError } from '../types/apiError';
 import {
   DeleteIntegrationBody,
   PutIntegrationBody,
@@ -76,6 +79,11 @@ export class IntegrationController {
 
       return res.json({ integration });
     } catch (err) {
+      if (err instanceof ApiError) {
+        return res
+          .status(err.statusCode)
+          .json({ message: err.message, error: err.code });
+      }
       this._logger.log(
         {
           origin: 'IntegrationController.putIntegration',

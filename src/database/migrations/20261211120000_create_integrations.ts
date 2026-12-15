@@ -14,6 +14,14 @@ import { Knex } from 'knex';
 export async function up(knex: Knex): Promise<void> {
   await knex.schema.createTable('integrations', function (table) {
     table.increments('id');
+    // The server's own identifier. The apps generate it, as for library
+    // items, so they can reference a server before its PUT syncs; the
+    // default covers a PUT without one. Set on the first save and never
+    // changed: saving the server again, or re-adding it, keeps it.
+    table
+      .uuid('uuid')
+      .notNullable()
+      .defaultTo(knex.raw('gen_random_uuid()'));
     table.integer('user_id').unsigned().notNullable();
     table.string('host_id', 255).notNullable();
     table.string('provider_name', 64).notNullable();
@@ -28,6 +36,7 @@ export async function up(knex: Knex): Promise<void> {
 
     // One row per server per user: saving a removed server again revives it.
     table.unique(['user_id', 'host_id']);
+    table.unique(['user_id', 'uuid']);
   });
 }
 
