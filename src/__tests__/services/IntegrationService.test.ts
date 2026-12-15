@@ -1,5 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from '@jest/globals';
-import { randomBytes } from 'crypto';
+import { describe, it, expect, beforeEach } from '@jest/globals';
 import { IntegrationService } from '../../services/IntegrationService';
 import { UserServices } from '../../services/UserServices';
 import {
@@ -14,21 +13,13 @@ const abs = {
   url: 'https://abs.example.com',
   port: 13378,
   username: 'reader',
-  headers: { 'CF-Access-Client-Id': 'abc' },
+  headers: { 'CF-Access-Client-Id': '' },
 };
 
 describe('IntegrationService', () => {
   let service: IntegrationService;
-  const originalKey = process.env.INTEGRATIONS_ENCRYPTION_KEY;
-
-  afterAll(() => {
-    // Assigning undefined would store the string "undefined".
-    if (originalKey === undefined) delete process.env.INTEGRATIONS_ENCRYPTION_KEY;
-    else process.env.INTEGRATIONS_ENCRYPTION_KEY = originalKey;
-  });
 
   beforeEach(() => {
-    process.env.INTEGRATIONS_ENCRYPTION_KEY = randomBytes(32).toString('base64');
     service = new IntegrationService();
     (service as any)._logger = mockLoggerService;
     (service as any)._integrationDB.db = getTestTransaction();
@@ -53,42 +44,12 @@ describe('IntegrationService', () => {
     expect(list![0]).toMatchObject(abs);
   });
 
-  it('stores the headers encrypted, and no headers as null', async () => {
-    const trx = getTestTransaction();
-    const user = await createTestUser(trx);
-
-    await service.saveIntegration(user.id_user, abs);
-    await service.saveIntegration(user.id_user, {
-      ...abs,
-      hostId: 'host-plain',
-      headers: {},
-    });
-
-    const rows = await trx('integrations')
-      .where({ user_id: user.id_user })
-      .orderBy('id');
-    expect(rows[0].encrypted_headers).toMatch(/^v1\./);
-    expect(rows[0].encrypted_headers).not.toContain('abc');
-    expect(rows[0].encrypted_headers).not.toContain('CF-Access');
-    expect(rows[1].encrypted_headers).toBeNull();
-    expect((await service.getIntegrations(user.id_user))![1].headers).toEqual({});
-  });
-
-  it('fails the save, storing nothing, without an encryption key', async () => {
-    const trx = getTestTransaction();
-    const user = await createTestUser(trx);
-    delete process.env.INTEGRATIONS_ENCRYPTION_KEY;
-
-    expect(await service.saveIntegration(user.id_user, abs)).toBeNull();
-    expect(await trx('integrations').where({ user_id: user.id_user })).toEqual([]);
-  });
-
-  it('fails the whole read rather than return a row whose headers cannot be decrypted', async () => {
+  it('returns {} for a server saved without headers', async () => {
     const user = await createTestUser(getTestTransaction());
-    await service.saveIntegration(user.id_user, abs);
-    process.env.INTEGRATIONS_ENCRYPTION_KEY = randomBytes(32).toString('base64');
 
-    expect(await service.getIntegrations(user.id_user)).toBeNull();
+    await service.saveIntegration(user.id_user, { ...abs, headers: {} });
+
+    expect((await service.getIntegrations(user.id_user))![0].headers).toEqual({});
   });
 
   it('replaces the server with the same hostId instead of adding one', async () => {

@@ -10,7 +10,7 @@ const valid = {
   url: 'https://abs.example.com',
   port: 13378,
   username: 'reader',
-  headers: { 'CF-Access-Client-Id': 'abc' },
+  headers: { 'CF-Access-Client-Id': '' },
 };
 
 describe('putIntegrationSchema', () => {
@@ -24,6 +24,15 @@ describe('putIntegrationSchema', () => {
     expect(parsed).toEqual(valid);
     expect(parsed).not.toHaveProperty('password');
     expect(parsed).not.toHaveProperty('token');
+  });
+
+  it('keeps header names and blanks their values, so no secret is stored', () => {
+    const parsed = putIntegrationSchema.parse({
+      ...valid,
+      headers: { 'CF-Access-Client-Secret': 's3cret', 'X-Api-Key': '' },
+    });
+
+    expect(parsed.headers).toEqual({ 'CF-Access-Client-Secret': '', 'X-Api-Key': '' });
   });
 
   it('defaults port and username to null and headers to {}', () => {

@@ -39,6 +39,9 @@ const url = z
     );
   }, 'url must be a valid http(s) URL without credentials');
 
+// Only header names are kept: values are often proxy secrets
+// (CF-Access-Client-Secret, X-Api-Key) and are stored unencrypted, so every
+// value is blanked whatever the app sends. The user fills them in again.
 const headers = z
   .record(z.string().max(4096, 'header values are limited to 4096 characters'))
   .refine(
@@ -48,6 +51,9 @@ const headers = z
   .refine(
     (value) => Object.keys(value).every((name) => HEADER_NAME.test(name)),
     'header names must be valid HTTP header names',
+  )
+  .transform((value) =>
+    Object.fromEntries(Object.keys(value).map((name) => [name, ''])),
   );
 
 // PUT /integrations — create or replace the server named by hostId.

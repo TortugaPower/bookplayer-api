@@ -20,9 +20,9 @@ export async function up(knex: Knex): Promise<void> {
     table.text('url').notNullable();
     table.integer('port').nullable();
     table.string('username', 255).nullable();
-    // Custom headers, AES-256-GCM encrypted by the API
-    // (utils/integrationCrypto.ts); null when there are none.
-    table.text('encrypted_headers').nullable();
+    // Custom header names, each with an empty value: the values are often
+    // proxy secrets, so the API blanks them and the user enters them again.
+    table.jsonb('headers').notNullable().defaultTo('{}');
     table.boolean('active').notNullable().defaultTo(true);
     table.timestamps(true, true);
 

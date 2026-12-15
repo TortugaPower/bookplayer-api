@@ -3,8 +3,7 @@
  *
  * Owns every query against the `integrations` table. Each method scopes by
  * `user_id`, accepts an optional transaction, and returns `null` after
- * logging on error. `encrypted_headers` is opaque here: IntegrationService
- * encrypts and decrypts it. Logs never carry a row's url, username or headers.
+ * logging on error. Logs never carry a row's url, username or headers.
  */
 import { Knex } from 'knex';
 import database from '../../database';
@@ -16,7 +15,7 @@ export type IntegrationRow = {
   url: string;
   port: number | null;
   username: string | null;
-  encrypted_headers: string | null;
+  headers: Record<string, string>;
   updated_at: Date;
 };
 
@@ -26,7 +25,7 @@ export type IntegrationUpsert = {
   url: string;
   port: number | null;
   username: string | null;
-  encrypted_headers: string | null;
+  headers: Record<string, string>;
 };
 
 const COLUMNS = [
@@ -35,7 +34,7 @@ const COLUMNS = [
   'url',
   'port',
   'username',
-  'encrypted_headers',
+  'headers',
   'updated_at',
 ];
 
@@ -74,6 +73,7 @@ export class IntegrationDB {
         .insert({
           user_id,
           ...integration,
+          headers: JSON.stringify(integration.headers),
           active: true,
           updated_at: db.fn.now(),
         })
@@ -83,7 +83,7 @@ export class IntegrationDB {
           'url',
           'port',
           'username',
-          'encrypted_headers',
+          'headers',
           'active',
           'updated_at',
         ])
