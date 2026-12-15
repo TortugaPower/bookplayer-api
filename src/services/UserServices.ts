@@ -18,6 +18,7 @@ import moment from 'moment';
 import { logger } from './LoggerService';
 import { UserDB } from './db/UserDB';
 import { SubscriptionService } from './SubscriptionService';
+import { IntegrationDB } from './db/IntegrationDB';
 
 export class UserServices {
   private readonly _logger = logger;
@@ -27,6 +28,7 @@ export class UserServices {
   constructor(
     private _userDB: UserDB = new UserDB(),
     private _subscriptionService: SubscriptionService = new SubscriptionService(),
+    private _integrationDB: IntegrationDB = new IntegrationDB(),
   ) {}
 
   async tokenUser(UserLogged: User): Promise<string> {
@@ -150,6 +152,10 @@ export class UserServices {
       await this._userDB.softDeleteUserDevices(user_id, tx);
       await this._userDB.softDeleteUser(user_id, tx);
       await this._userDB.softDeleteAuthMethods(user_id, tx);
+      // Saved server URLs, usernames and headers go with the account.
+      if ((await this._integrationDB.softDeleteAllForUser(user_id, tx)) === null) {
+        throw new Error('Failed to remove integrations');
+      }
       if (!trx) await tx.commit();
       if (external_id) {
         await this._subscriptionService.invalidateCache(external_id);
