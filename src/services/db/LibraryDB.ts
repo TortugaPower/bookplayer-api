@@ -918,6 +918,9 @@ export class LibraryDB {
         },
         {},
       );
+      // Nothing left to write: a late update whose progress was held back, or
+      // a `synced` the guard dropped. Done, as the update answers anyway
+      if (Object.keys(updateObject).length === 0) return true;
       const byUuid = isValidUUID(uuid);
       const whereClause = byUuid
         ? { user_id, uuid: uuid as string, active: true }
