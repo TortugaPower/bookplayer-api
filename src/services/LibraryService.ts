@@ -855,8 +855,14 @@ export class LibraryService {
         );
       }
 
+      // The path only finds the item (when no uuid does); it never moves it.
+      // Only /move, /rename and /folder_in_out change where an item lives. A
+      // device that hasn't caught up with a move or rename made elsewhere
+      // still sends the old path with its progress, and writing it as the
+      // key put the item back where it was: into a folder that no longer
+      // exists, gone from every listing.
       const libraryItem = (await this.parseLibraryItemDb(
-        { relativePath, ...updateParams },
+        updateParams,
         LibraryItemOutput.DB,
       )) as LibraryItemDB;
       const result = await this._libraryDB.updateLibraryItem(
