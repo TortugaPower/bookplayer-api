@@ -129,7 +129,7 @@ describe('GlacierMigrationService.handleExpirationEvent', () => {
       expect(await rows(user)).toEqual([]);
     });
 
-    it('does nothing when RevenueCat cannot answer', async () => {
+    it('archives nothing when RevenueCat cannot answer', async () => {
       const user = await account();
       unreachable.add(user.external_id);
 
@@ -137,6 +137,17 @@ describe('GlacierMigrationService.handleExpirationEvent', () => {
 
       expect(addLifecycleRule).not.toHaveBeenCalled();
       expect(await rows(user)).toEqual([]);
+    });
+
+    it('still opens and restarts a wait when RevenueCat cannot answer', async () => {
+      const user = await account();
+      unreachable.add(user.external_id);
+
+      await lapse(user, 'BILLING_ERROR');
+      await age(user, 40);
+      await lapse(user, 'BILLING_ERROR');
+
+      expect(await rows(user)).toEqual([waiting(user, 'billing_wait')]);
     });
 
     it('does nothing while an archive is already under way', async () => {

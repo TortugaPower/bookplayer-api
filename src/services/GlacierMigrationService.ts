@@ -50,8 +50,6 @@ export class GlacierMigrationService {
     event: RevenuecatEvent,
   ): Promise<void> {
     try {
-      if (await this.isPro(user.external_id)) return;
-
       const open = await this._subscriptionDB.getOpenGlacierMigrations(user.id_user);
       if (!open || open.some((row) => row.direction === 'to_glacier')) return;
 
@@ -63,12 +61,15 @@ export class GlacierMigrationService {
 
       const wait = ARCHIVE_WAITS[event.expiration_reason];
       if (!wait) {
+        if (await this.isPro(user.external_id)) return;
         if ((await this.archive(user)) && waiting) {
           await this._subscriptionDB.closeGlacierMigration(waiting.id_glacier_migration);
         }
         return;
       }
 
+      // No need to ask RevenueCat yet: a wait moves no files, and it is asked
+      // before archiving.
       if (waiting) {
         await this._subscriptionDB.restartGlacierWait(
           waiting.id_glacier_migration,
