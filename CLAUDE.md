@@ -491,6 +491,14 @@ await this._subscriptionService.GetAndUpdateSubscription(user);
 const hasSubscription = await this._subscriptionService.HasInAppPurchase(rc_id);
 ```
 
+**When Pro ends** (`GlacierMigrationService`, on every EXPIRATION webhook): the user's S3 files are archived to Deep
+Archive through a lifecycle rule, and nothing un-archives them. A failed payment waits 60 days first and a Google Play
+pause 100, so people who come back find their library. Everything else archives right away. A wait is an open
+`glacier_migrations` row (`rule_cleaned_up = false`) with `direction` `billing_wait` / `pause_wait`, starting at
+`created_at`; no file has moved. A `to_glacier` row is a real archive, unless its rule id is `manual-hold-*`: that one is
+added by hand, and while open it keeps the user from being archived. The same webhooks also archive the waits that have
+run out, after asking RevenueCat again.
+
 ## Error Handling
 
 ### Service Level
