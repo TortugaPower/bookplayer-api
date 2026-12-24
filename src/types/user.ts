@@ -99,6 +99,8 @@ export type RevenuecatEvent = {
   environment: string;
   event_timestamp_ms: number;
   expiration_at_ms: number;
+  // Only on EXPIRATION events.
+  expiration_reason?: string;
   id: string;
   original_app_user_id: string;
   period_type: string;

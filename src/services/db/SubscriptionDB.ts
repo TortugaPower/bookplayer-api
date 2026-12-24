@@ -10,6 +10,17 @@ export type LatestSubscriptionEvent = {
   entitlement_ids: string[] | null;
 };
 
+/** How long a lapse waits before archiving, and how its row is marked. */
+export type GlacierWait = { direction: string; days: number };
+
+export type DueGlacierWait = {
+  id_glacier_migration: number;
+  direction: string;
+  id_user: number;
+  email: string;
+  external_id: string;
+};
+
 // RevenueCat webhook events that describe an entitlement's state. Any other
 // type, including ones RevenueCat adds later, never counts as the latest event.
 export const STATE_EVENT_TYPES: readonly SubscriptionEventType[] = [
@@ -108,22 +119,106 @@ export class SubscriptionDB {
     }
   }
 
-  async hasActiveGlacierMigration(
+  /**
+   * The user's open rows: an archive under way or a manual hold (both
+   * `to_glacier`), or a wait before archiving. Null when the lookup failed.
+   */
+  async getOpenGlacierMigrations(
     user_id: number,
+    trx?: Knex.Transaction,
+  ): Promise<{ id_glacier_migration: number; direction: string }[] | null> {
+    try {
+      const db = trx || this.db;
+      return await db('glacier_migrations')
+        .select('id_glacier_migration', 'direction')
+        .where({ user_id, rule_cleaned_up: false });
+    } catch (err) {
+      this._logger.log({
+        origin: 'SubscriptionDB.getOpenGlacierMigrations',
+        message: err.message,
+        data: { user_id },
+      }, 'error');
+      return null;
+    }
+  }
+
+  /**
+   * Waits that have run their length, with what's needed to archive them. An
+   * open `to_glacier` row (a manual hold) keeps its user out.
+   * Deleted accounts are included: their files are archived like any other.
+   */
+  async getDueGlacierWaits(
+    waits: GlacierWait[],
+    trx?: Knex.Transaction,
+  ): Promise<DueGlacierWait[] | null> {
+    try {
+      const db = trx || this.db;
+      return await db('glacier_migrations as g')
+        .join('users as u', 'u.id_user', 'g.user_id')
+        .select('g.id_glacier_migration', 'g.direction', 'u.id_user', 'u.email', 'u.external_id')
+        .where('g.rule_cleaned_up', false)
+        .whereNotExists(
+          db('glacier_migrations as h')
+            .whereRaw('h.user_id = g.user_id')
+            .where({ 'h.direction': 'to_glacier', 'h.rule_cleaned_up': false }),
+        )
+        .andWhere((due) => {
+          for (const { direction, days } of waits) {
+            due.orWhere((wait) =>
+              wait
+                .where('g.direction', direction)
+                .andWhereRaw("g.created_at <= now() - ? * interval '1 day'", [days]),
+            );
+          }
+        })
+        .orderBy('g.created_at');
+    } catch (err) {
+      this._logger.log({
+        origin: 'SubscriptionDB.getDueGlacierWaits',
+        message: err.message,
+      }, 'error');
+      return null;
+    }
+  }
+
+  /** A new lapse during a wait starts it over, at the new lapse's length. */
+  async restartGlacierWait(
+    id_glacier_migration: number,
+    direction: string,
     trx?: Knex.Transaction,
   ): Promise<boolean> {
     try {
       const db = trx || this.db;
-      const existing = await db('glacier_migrations')
-        .where({ user_id, rule_cleaned_up: false })
-        .first();
-      return !!existing;
+      await db('glacier_migrations')
+        .where({ id_glacier_migration })
+        .update({ direction, created_at: db.fn.now(), updated_at: db.fn.now() });
+      return true;
     } catch (err) {
       this._logger.log({
-        origin: 'SubscriptionDB.hasActiveGlacierMigration',
+        origin: 'SubscriptionDB.restartGlacierWait',
         message: err.message,
-        data: { user_id },
-      });
+        data: { id_glacier_migration },
+      }, 'error');
+      return false;
+    }
+  }
+
+  async closeGlacierMigration(
+    id_glacier_migration: number,
+    trx?: Knex.Transaction,
+  ): Promise<boolean> {
+    try {
+      const db = trx || this.db;
+      await db('glacier_migrations')
+        .where({ id_glacier_migration })
+        .update({ rule_cleaned_up: true, updated_at: db.fn.now() });
+      return true;
+    } catch (err) {
+      this._logger.log({
+        origin: 'SubscriptionDB.closeGlacierMigration',
+        message: err.message,
+        data: { id_glacier_migration },
+      }, 'error');
       return false;
     }
   }
@@ -150,7 +245,7 @@ export class SubscriptionDB {
         origin: 'SubscriptionDB.insertGlacierMigration',
         message: err.message,
         data: { params },
-      });
+      }, 'error');
       return false;
     }
   }
