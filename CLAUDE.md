@@ -345,7 +345,7 @@ npx knex migrate:rollback
 | POST | `/second_onboarding` | Onboarding flow | Yes |
 | POST | `/events` | Track user events | Yes |
 | POST | `/revenuecat` | Subscription webhook | Header |
-| DELETE | `/delete` | Delete account | Yes |
+| DELETE | `/delete` | Delete account (and each feature module's data for it) | Yes |
 
 ### Passkey Routes (`/v1/passkey`)
 
@@ -404,6 +404,10 @@ their usual body, empty when nothing merged. A book meeting a container never me
 | GET | `/url` | Get presigned URL | Yes |
 | POST | `/upload` | Upload file | Yes |
 
+
+### Stats Routes (`/v1/stats`)
+
+Listening statistics, open to every signed-in user: a feature module, documented in `src/modules/listening/README.md`.
 
 ### Retention Routes (`/v1/retention`)
 
@@ -680,6 +684,22 @@ describe('MyService', () => {
 | `CORS_ORIGIN` | Allowed CORS origins |
 | `WEBAUTHN_WEB_ORIGINS` | Comma-separated web origins allowed to complete passkey ceremonies besides `https://<WEBAUTHN_RP_ID>` and `ANDROID_RELEASE_HASH`; production sets `https://web.bookplayer.app` (which keeps `WEBAUTHN_RP_ID=bookplayer.app`, so its passkeys are the ones iOS and Android use). Each entry must be a bare `https` origin (no path or trailing slash); `http://localhost:<port>` is allowed only outside production. A malformed entry fails the boot |
 | `UPLOAD_PART_URL_TTL_SECONDS` | Development only (ignored when `NODE_ENV=production`): multipart part-URL lifetime (default and max 604800), to test expired URLs |
+
+## Feature Modules (`src/modules/`)
+
+A feature that should be easy to drop or swap lives in its own folder under `src/modules/<name>/`, with its router,
+controller, service, DB class, validation, tests and README, and plugs in only through the `AppModule` contract
+(`src/modules/types.ts`): a `basePath` mounted under `/v1`, a `createRouter()` factory, and an optional
+`deleteUserData(user_id, trx)` that `UserServices.deleteAccount` calls inside its transaction (false or a throw fails
+the deletion). The list in `src/modules/index.ts` is the only place core code knows a module exists. Rules:
+
+- Core code never imports a module's internals, and a module owns its tables: no other code queries them, and they
+  have no foreign keys into core tables (they refer by id or uuid).
+- Its migration still goes in `src/database/migrations/` (knex reads one folder). To drop a module: remove it from the
+  list, delete the folder, and add a migration dropping its tables.
+- Tests live in the module's `__tests__/` and use the shared helpers in `src/__tests__/setup.ts`.
+
+Current modules: `listening` (`/v1/stats`).
 
 ## Common Tasks
 
