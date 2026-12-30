@@ -18,6 +18,7 @@ import moment from 'moment';
 import { logger } from './LoggerService';
 import { UserDB } from './db/UserDB';
 import { SubscriptionService } from './SubscriptionService';
+import { AppModule, modules as appModules } from '../modules';
 
 export class UserServices {
   private readonly _logger = logger;
@@ -27,6 +28,7 @@ export class UserServices {
   constructor(
     private _userDB: UserDB = new UserDB(),
     private _subscriptionService: SubscriptionService = new SubscriptionService(),
+    private _modules: AppModule[] = appModules,
   ) {}
 
   async tokenUser(UserLogged: User): Promise<string> {
@@ -150,6 +152,12 @@ export class UserServices {
       await this._userDB.softDeleteUserDevices(user_id, tx);
       await this._userDB.softDeleteUser(user_id, tx);
       await this._userDB.softDeleteAuthMethods(user_id, tx);
+      // Feature modules (src/modules) erase their own data in this transaction.
+      for (const m of this._modules) {
+        if (m.deleteUserData && !(await m.deleteUserData(user_id, tx))) {
+          throw new Error(`Module ${m.name} failed to delete the user's data`);
+        }
+      }
       if (!trx) await tx.commit();
       if (external_id) {
         await this._subscriptionService.invalidateCache(external_id);
