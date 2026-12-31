@@ -29,8 +29,8 @@ const encodeKey = (key: string): string =>
  *
  * Needs CLOUDFRONT_URL (`https://` and no trailing slash), CLOUDFRONT_KEY_PAIR_ID
  * and CLOUDFRONT_PRIVATE_KEY: a PEM key, ECDSA P-256 or RSA 2048, whose public
- * half is in the distribution's key group. P-256 makes links a third shorter and
- * is much faster to sign with.
+ * half is in the distribution's key group. P-256 is much faster to sign with and
+ * makes each link about 250 characters shorter.
  */
 export class CloudFrontService {
   private readonly _logger = logger;
