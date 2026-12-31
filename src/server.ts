@@ -12,8 +12,9 @@ import { handleError } from './api/middlewares/error';
 import { RestClientService } from './services/RestClientService';
 import { RedisService } from './services/RedisService';
 import { logger } from './services/LoggerService';
-import { checkVersion } from './api/middlewares/version';
+import { appVersion } from './api/middlewares/version';
 import { jsonBody } from './api/middlewares/jsonBody';
+import { parseWebOrigins } from './utils/webOrigins';
 
 export class Server {
   private readonly _logger = logger;
@@ -38,14 +39,18 @@ export class Server {
     app.use(maintenanceMode);
     app.use(globalRateLimiter);
     app.use(authMiddleware);
-    app.use(checkVersion);
+    app.use(appVersion);
     app.use(
       cors({
-        origin: true,
-        exposedHeaders: ['Content-Range'],
+        // The websites that may read our answers from a browser. Any other request
+        // is still served: the desktop app's Origin (tauri://localhost) isn't here
+        // and needn't be, because it sends its requests natively.
+        origin: parseWebOrigins(
+          process.env.WEB_ORIGINS,
+          process.env.NODE_ENV === 'production',
+        ),
         // Lets the web app's browser reuse a preflight for the same URL instead
-        // of repeating it (the default is 5s). 2h is Chrome's cap, and bounds how
-        // long a domain removed from apple_clients keeps working in a browser.
+        // of repeating it (the default is 5s). 2h is Chrome's cap.
         maxAge: 7200,
       }),
     );

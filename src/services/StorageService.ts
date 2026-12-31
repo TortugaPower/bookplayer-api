@@ -1,12 +1,10 @@
 import {
-  S3ClientHeaders,
   StorageAction,
   StorageItem,
   StorageOrigin,
 } from '../types/user';
 import { logger } from './LoggerService';
 import { S3Service } from './S3Service';
-import { Readable } from 'stream';
 import { stripStoragePrefix } from '../utils';
 import {
   INVALID_PART_LIST,
@@ -196,37 +194,6 @@ export class StorageService {
       console.error(error);
       this._logger.log({
         origin: 'Storage: calculateFolderSize',
-        message: error.message,
-        data: params,
-      });
-      return null;
-    }
-  }
-
-  async getObjectStream(params: {
-    key: string;
-    origin?: StorageOrigin;
-    clientHeaders?: S3ClientHeaders;
-  }): Promise<{
-    statusCode: number;
-    body: Readable;
-    headers: { [k: string]: string | number };
-  }> {
-    const { key, origin, clientHeaders } = params;
-    const storageOrigin = origin || StorageOrigin.S3;
-    try {
-      let response = null;
-      switch (storageOrigin) {
-        case StorageOrigin.S3:
-          response = await this._s3Service.getObjectStream(key, clientHeaders);
-          break;
-        default:
-          break;
-      }
-      return response;
-    } catch (error) {
-      this._logger.log({
-        origin: 'StorageService.getObjectStream',
         message: error.message,
         data: params,
       });

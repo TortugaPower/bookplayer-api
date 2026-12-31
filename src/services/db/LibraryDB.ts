@@ -272,27 +272,6 @@ export class LibraryDB {
     }
   }
 
-  async getItemByThumbnail(
-    user_id: number,
-    thumbnail: string,
-    trx?: Knex.Transaction,
-  ): Promise<LibraryItemDB> {
-    try {
-      const db = trx || this.db;
-      const item = await db('library_items as li')
-        .where({ user_id, active: true, thumbnail })
-        .first();
-      return item;
-    } catch (err) {
-      this._logger.log({
-        origin: 'LibraryDB.getItemByThumbnail',
-        message: err.message,
-        data: { user_id, thumbnail },
-      });
-      return null;
-    }
-  }
-
   async deleteLibrary(
     params: {
       user_id: number;

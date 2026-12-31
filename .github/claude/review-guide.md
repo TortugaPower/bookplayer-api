@@ -19,7 +19,7 @@ PR head only (`fetch-depth: 1`): there is no `origin/main` ref and no `gh` acces
 2. **Do not review the diff in isolation.** For each non-trivial change, open the surrounding code and
    its **callers** with `Read`/`Grep`/`Glob` before judging. Diff-only opinions are not acceptable.
    For a new/changed route, always open the router to confirm which middlewares (`auth`,
-   `checkSubscription`, `checkVersion`, rate limiters) are applied.
+   `checkSubscription`, rate limiters) are applied.
 3. Cross-check against `CLAUDE.md` conventions (layering, naming, error handling, logging).
 4. Comment **only on lines changed by this PR**, in changed files.
 

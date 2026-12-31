@@ -4,15 +4,14 @@ import { SubscriptionTierEnum } from '../../types/user';
 import { mockLoggerService } from '../setup';
 
 const USER = { id_user: 29, email: 'someone@example.com', subscriptions: [SubscriptionTierEnum.PRO] };
-const OPTIONS = { appVersion: '2022-12-12', withPresign: true };
+const OPTIONS = { appVersion: 'ios/6.2.0', withPresign: true };
 const ROWS = [
   { id_library_item: 1, key: 'A.m4b', source_path: 'root/1_A.m4b', type: '2', thumbnail: 'a.jpg' },
   { id_library_item: 2, key: 'B.m4b', source_path: null, type: '2', thumbnail: null },
 ];
 
 /** A service whose rows, S3 links and CloudFront links are all in memory. */
-function build(setting: boolean, sign: (key: string) => string | null = (key) => `https://cdn/${key}`) {
-  const usesCloudFrontDownloads = jest.fn(async () => setting);
+function build(sign: (key: string) => string | null = (key) => `https://cdn/${key}`) {
   const getSignedUrl = jest.fn((key: string) => {
     const url = sign(key);
     return url ? { url, expires_in: 2 } : null;
@@ -25,11 +24,10 @@ function build(setting: boolean, sign: (key: string) => string | null = (key) =>
       getExternalResources: async (): Promise<unknown[]> => [],
     } as any,
     { getPrefix: async () => 'owner' } as any,
-    { usesCloudFrontDownloads } as any,
     { getSignedUrl } as any,
   );
   (service as any)._logger = mockLoggerService;
-  return { service, usesCloudFrontDownloads, getSignedUrl };
+  return { service, getSignedUrl };
 }
 
 const links = (items: { url?: string; thumbnail?: string }[]) =>
@@ -37,22 +35,22 @@ const links = (items: { url?: string; thumbnail?: string }[]) =>
 
 describe('LibraryService download links', () => {
   it.each([
-    ['CloudFront for an account the setting names', true, 'https://cdn'],
-    ['S3 for everyone else', false, 'https://s3'],
-  ])('%s: books, covers and the resume item', async (_, setting, host) => {
-    const { service, usesCloudFrontDownloads } = build(setting);
+    ['CloudFront for an app that says its version', 'ios/6.2.0', 'https://cdn', 2],
+    ['S3 for one that does not', undefined, 'https://s3', 1],
+  ])('%s: books, covers and the resume item', async (_, appVersion, host, expires_in) => {
+    const { service } = build();
+    const options = { ...OPTIONS, appVersion };
 
-    const listed = await service.getLibrary(USER as any, `${USER.email}/`, OPTIONS);
+    const listed = await service.getLibrary(USER as any, `${USER.email}/`, options);
     expect(links(listed)).toEqual([`${host}/owner/root/1_A.m4b`, `${host}/owner_thumbnail/a.jpg`, `${host}/owner/B.m4b`]);
-    expect(usesCloudFrontDownloads.mock.calls).toEqual([[29]]);
 
-    const last = await service.getLastItemPlayed(USER as any, OPTIONS);
+    const last = await service.getLastItemPlayed(USER as any, options);
     expect(links([last])).toEqual([`${host}/owner/root/1_A.m4b`, `${host}/owner_thumbnail/a.jpg`]);
-    expect(last.expires_in).toBe(setting ? 2 : 1);
+    expect(last.expires_in).toBe(expires_in);
   });
 
   it('gives the rest of the request S3 links once a CloudFront signature fails', async () => {
-    const { service, getSignedUrl } = build(true, () => null);
+    const { service, getSignedUrl } = build(() => null);
 
     const listed = await service.getLibrary(USER as any, `${USER.email}/`, OPTIONS);
 
@@ -60,12 +58,12 @@ describe('LibraryService download links', () => {
     expect(getSignedUrl).toHaveBeenCalledTimes(1);
   });
 
-  it('does not read the setting for a listing without links', async () => {
-    const { service, usesCloudFrontDownloads } = build(true);
+  it('signs nothing for a listing that did not ask for links', async () => {
+    const { service, getSignedUrl } = build();
 
     const listed = await service.getLibrary(USER as any, `${USER.email}/`, { ...OPTIONS, withPresign: false });
 
     expect(links(listed)).toEqual([null, null]);
-    expect(usesCloudFrontDownloads).not.toHaveBeenCalled();
+    expect(getSignedUrl).not.toHaveBeenCalled();
   });
 });

@@ -30,7 +30,7 @@ export class UserController {
 
   public async initLogin(req: IRequest, res: IResponse): Promise<IResponse | undefined> {
     const { token_id } = req.body;
-    const { origin, 'x-platform': platform } = req.headers;
+    const { origin } = req.headers;
     if (!token_id) {
       res.status(422).json({ message: 'The authentication is missing' });
       return;
@@ -58,9 +58,8 @@ export class UserController {
       email: string;
     };
 
-    // Google or Apple: Android only signs in with Google, while the web sends
-    // either with `x-platform: web`, so its token's issuer decides.
-    if (platform === 'android' || isGoogleIdToken(token_id)) {
+    // Google or Apple: the token's issuer decides.
+    if (isGoogleIdToken(token_id)) {
       const googleAuth = await this._userService.verifyGoogleToken(token_id);
       if (!googleAuth.success || !googleAuth.user.email) {
         res.status(422).json({ message: 'Invalid google id' });

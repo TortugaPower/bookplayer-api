@@ -37,7 +37,7 @@ export class CloudFrontService {
   /** Parsed once: reading the PEM is over a third of the cost of an RSA signature. */
   private _signingKey?: crypto.KeyObject;
 
-  /** `null` when signing isn't configured or fails; the caller falls back to S3. */
+  /** `null` when CloudFront is switched off (no CLOUDFRONT_URL) or signing fails; the caller falls back to S3. */
   getSignedUrl(key: string): { url: string; expires_in: number } | null {
     try {
       const {
@@ -45,8 +45,9 @@ export class CloudFrontService {
         CLOUDFRONT_KEY_PAIR_ID: keyPairId,
         CLOUDFRONT_PRIVATE_KEY: privateKey,
       } = process.env;
-      if (!host || !keyPairId || !privateKey) {
-        throw new Error('CloudFront signing is not configured');
+      if (!host) return null;
+      if (!keyPairId || !privateKey) {
+        throw new Error('The CloudFront signing key is not configured');
       }
       this._signingKey ??= crypto.createPrivateKey(privateKey);
       const resource = `${host}/${encodeKey(key)}`;

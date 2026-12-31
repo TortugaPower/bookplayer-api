@@ -5,9 +5,9 @@ const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.
 
 /**
  * Whether an ID token says Google issued it. Read without verifying, only to
- * choose the verifier: the web sends Google and Apple tokens alike with
- * `x-platform: web`. The chosen verifier then checks the signature, issuer and
- * audience, so a token that merely claims Google is still refused there.
+ * choose the verifier, since /user/login takes Google and Apple tokens alike. The
+ * chosen verifier then checks the signature, issuer and audience, so a token that
+ * merely claims Google is still refused there.
  */
 export function isGoogleIdToken(token: string): boolean {
   const payload = JWT.decode(token);

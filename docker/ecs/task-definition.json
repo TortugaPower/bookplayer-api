@@ -43,8 +43,8 @@
         { "name": "API_HOST", "value": "0.0.0.0" },
         { "name": "LOG_LEVEL", "value": "warn" },
         { "name": "SYNC_AUDIT_ENABLED", "value": "true" },
-        { "name": "WEBAUTHN_WEB_ORIGINS", "value": "https://web.bookplayer.app" },
-        { "name": "CLOUDFRONT_URL", "value": "https://library.bookplayer.app" }
+        { "name": "CLOUDFRONT_URL", "value": "https://library.bookplayer.app" },
+        { "name": "WEB_ORIGINS", "value": "https://web.bookplayer.app" }
       ],
       "secrets": [
         {
@@ -74,10 +74,6 @@
         {
           "name": "APP_SECRET",
           "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:APP_SECRET::"
-        },
-        {
-          "name": "APP_VERSION",
-          "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:APP_VERSION::"
         },
         {
           "name": "S3_BUCKET",
@@ -130,10 +126,6 @@
         {
           "name": "REVENUECAT_ENTITLEMENT_LITE",
           "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:REVENUECAT_ENTITLEMENT_LITE::"
-        },
-        {
-          "name": "PROXY_FILE_URL",
-          "valueFrom": "arn:aws:secretsmanager:us-east-1:327317202676:secret:prod/bookplayer-api:PROXY_FILE_URL::"
         },
         {
           "name": "ROOT_FOLDER",

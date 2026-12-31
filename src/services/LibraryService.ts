@@ -30,7 +30,6 @@ import {
 } from '../utils';
 import { LibraryDB, externalResourceRowToApi } from './db/LibraryDB';
 import { StoragePrefixService } from './StoragePrefixService';
-import { ConfigService } from './ConfigService';
 import { CloudFrontService } from './CloudFrontService';
 import { ApiError, ApiErrorCode } from '../types/apiError';
 
@@ -57,20 +56,21 @@ export class LibraryService {
     private _storage: StorageService = new StorageService(),
     private _libraryDB: LibraryDB = new LibraryDB(),
     private _prefix: StoragePrefixService = new StoragePrefixService(),
-    private _config: ConfigService = new ConfigService(),
     private _cloudfront: CloudFrontService = new CloudFrontService(),
   ) {}
 
   /**
-   * Signs a listing's download links, or the resume item's: CloudFront for the
-   * accounts its setting names, S3 for everyone else. If CloudFront signing fails
-   * (a missing or unreadable key), the remaining links are S3 ones, so the library
-   * still loads. Uploads always go straight to S3.
+   * Signs a listing's download links, or the resume item's: CloudFront for a
+   * request that says which app version sent it, S3 for the rest. Each app starts
+   * saying so in the release that is ready for CloudFront links, so there is no
+   * list of versions. If CloudFront signing is switched off or fails, the
+   * remaining links are S3 ones, so the library still loads. Uploads always go
+   * straight to S3.
    */
-  private async downloadSigner(
-    user: User,
-  ): Promise<(key: string) => Promise<{ url: string; expires_in: number }>> {
-    let viaCloudFront = await this._config.usesCloudFrontDownloads(user.id_user);
+  private downloadSigner(
+    appVersion?: string,
+  ): (key: string) => Promise<{ url: string; expires_in: number }> {
+    let viaCloudFront = !!appVersion;
     return async (key) => {
       const link = viaCloudFront ? this._cloudfront.getSignedUrl(key) : null;
       if (link) return link;
@@ -162,8 +162,8 @@ export class LibraryService {
     user: User,
     path: string,
     options: {
-      withPresign?: boolean; // deprecated
-      appVersion: string;
+      withPresign?: boolean;
+      appVersion?: string;
     },
     uuid?: string,
   ): Promise<LibraryItem[]> {
@@ -243,43 +243,25 @@ export class LibraryService {
         ? await this._prefix.getPrefix(user)
         : null;
       const signDownload = options.withPresign
-        ? await this.downloadSigner(user)
+        ? this.downloadSigner(options.appVersion)
         : null;
       for (let index = 0; index < objectDB.length; index++) {
         const itemDb = objectDB[index];
         let fileUrl: string = null;
         let thumbnail: string = null;
-        switch (options.appVersion) {
-          case '2023-10-29':
-          case 'latest':
-            fileUrl =
-              parseInt(itemDb.type) === parseInt(LibraryItemType.BOOK)
-                ? `${process.env.PROXY_FILE_URL}/${encodeURIComponent(
-                    itemDb.key,
-                  )}`
-                : null;
-            thumbnail = itemDb.thumbnail
-                ? `${
-                    process.env.PROXY_FILE_URL
-                  }/_thumbnail/${encodeURIComponent(itemDb.thumbnail)}`
-                : null;
-            break;
-          default: // deprecated old part
-            if (options.withPresign && user.subscriptions && user.subscriptions.includes(SubscriptionTierEnum.PRO)) {
-              const originalFile = itemDb.source_path || itemDb.key;
-              const { url } = await signDownload(
-                `${storagePrefix}/${originalFile}`,
-              );
-              fileUrl = url;
+        if (options.withPresign && user.subscriptions && user.subscriptions.includes(SubscriptionTierEnum.PRO)) {
+          const originalFile = itemDb.source_path || itemDb.key;
+          const { url } = await signDownload(
+            `${storagePrefix}/${originalFile}`,
+          );
+          fileUrl = url;
 
-              if (itemDb.thumbnail) {
-                const { url } = await signDownload(
-                  `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
-                );
-                thumbnail = url;
-              }
-            }
-            break;
+          if (itemDb.thumbnail) {
+            const { url } = await signDownload(
+              `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
+            );
+            thumbnail = url;
+          }
         }
         const libObj: LibraryItem = {
           uuid: itemDb.uuid,
@@ -360,58 +342,6 @@ export class LibraryService {
       if (deleted) return true;
     }
     throw new ApiError(ApiErrorCode.ITEM_NOT_FOUND, 404, `Item not found: "${name}"`);
-  }
-
-  async getObject(
-    user: User,
-    path: string,
-    appVersion?: string,
-  ): Promise<LibraryItem> {
-    try {
-      const cleanPath = path.replace(`${user.email}/`, '');
-      const objectDB = await this._libraryDB.getLibrary(user.id_user, cleanPath);
-      const itemDb = objectDB?.[0];
-      if (!itemDb) {
-        throw Error('Item not found');
-      }
-      const libObj = (await this.parseLibraryItemDb(
-        itemDb,
-        LibraryItemOutput.API,
-      )) as LibraryItem;
-      let fileUrl = null;
-      switch (appVersion) {
-        case '2023-10-29':
-        case 'latest':
-          fileUrl =
-            parseInt(itemDb.type) === parseInt(LibraryItemType.BOOK)
-              ? `${process.env.PROXY_FILE_URL}/${encodeURIComponent(
-                  itemDb.key,
-                )}`
-              : null;
-          break;
-        default: // deprecated old part
-          if (user.subscriptions && user.subscriptions.includes(SubscriptionTierEnum.PRO)) {
-            const originalFile = itemDb.source_path || itemDb.key;
-            const storagePrefix = await this._prefix.getPrefix(user);
-            const { url, expires_in } = await this._storage.getPresignedUrl({
-              key: `${storagePrefix}/${originalFile}`,
-              type: StorageAction.GET,
-            });
-            fileUrl = url;
-            libObj.expires_in = expires_in;
-          }
-          break;
-      }
-      libObj.url = fileUrl;
-      return libObj;
-    } catch (err) {
-      this._logger.log({
-        origin: 'LibraryService.getObject',
-        message: err.message,
-        data: { user, path },
-      });
-      return null;
-    }
   }
 
   async putObject(user: User, params: LibraryItem): Promise<PutObjectResult> {
@@ -1372,7 +1302,7 @@ export class LibraryService {
    */
   async getLastItemPlayed(
     user: User,
-    options: { withPresign?: boolean; appVersion: string },
+    options: { withPresign?: boolean; appVersion?: string },
     trx?: Knex.Transaction,
   ): Promise<LibraryItem | null> {
     try {
@@ -1392,40 +1322,22 @@ export class LibraryService {
         ]),
       );
       item.externalResources = externals.map(externalResourceRowToApi);
-      switch (options.appVersion) {
-        case '2023-10-29':
-        case 'latest':
-          item.url =
-            parseInt(itemDb.type) === parseInt(LibraryItemType.BOOK)
-              ? `${process.env.PROXY_FILE_URL}/${encodeURIComponent(
-                  itemDb.key,
-                )}`
-              : null;
-          item.thumbnail = itemDb.thumbnail
-            ? `${process.env.PROXY_FILE_URL}/_thumbnail/${encodeURIComponent(
-                itemDb.thumbnail,
-              )}`
-            : undefined;
-          break;
-        default: // deprecated old part
-          if (options.withPresign) {
-            const originalFile = item.source_path || itemDb.key;
-            const storagePrefix = await this._prefix.getPrefix(user);
-            const signDownload = await this.downloadSigner(user);
-            const { url, expires_in } = await signDownload(
-              `${storagePrefix}/${originalFile}`,
-            );
-            item.url = url;
-            item.expires_in = expires_in;
+      if (options.withPresign) {
+        const originalFile = item.source_path || itemDb.key;
+        const storagePrefix = await this._prefix.getPrefix(user);
+        const signDownload = this.downloadSigner(options.appVersion);
+        const { url, expires_in } = await signDownload(
+          `${storagePrefix}/${originalFile}`,
+        );
+        item.url = url;
+        item.expires_in = expires_in;
 
-            if (itemDb.thumbnail) {
-              const { url } = await signDownload(
-                `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
-              );
-              item.thumbnail = url;
-            }
-          }
-          break;
+        if (itemDb.thumbnail) {
+          const { url } = await signDownload(
+            `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
+          );
+          item.thumbnail = url;
+        }
       }
       return item;
     } catch (err) {

@@ -32,7 +32,7 @@ describe('LibraryController.getLibraryContentPath — error mapping', () => {
     ({
       query: { relativePath: 'Folder/', sign: 'true' },
       user: { id_user: 1, email: 'user@example.com' },
-      app_version: '2022-12-12',
+      app_version: 'ios/6.2.0',
     }) as any;
 
   it('answers a generic 500 when the lookup itself failed — never a message that reads as data loss', async () => {
@@ -94,7 +94,7 @@ describe('LibraryController.getLibraryContentPath — error mapping', () => {
 
       await controller.getLibraryContentPath(req, makeRes());
 
-      expect(libraryService.getLibrary.mock.calls[0][2].withPresign).toBe(expected);
+      expect(libraryService.getLibrary.mock.calls[0][2]).toEqual({ withPresign: expected, appVersion: 'ios/6.2.0' });
     }
   });
 
@@ -165,7 +165,7 @@ describe('LibraryController.getLastPlayedItem — error mapping mirrors the list
   });
 
   const request = () =>
-    ({ query: { sign: 'true' }, user: { id_user: 1, email: 'user@example.com' }, app_version: '2022-12-12' }) as any;
+    ({ query: { sign: 'true' }, user: { id_user: 1, email: 'user@example.com' }, app_version: 'ios/6.2.0' }) as any;
 
   it('answers a generic 500 when the lookup failed', async () => {
     libraryService.getLastItemPlayed.mockRejectedValue(new LibraryLookupError());
@@ -196,6 +196,7 @@ describe('LibraryController.getLastPlayedItem — error mapping mirrors the list
 
     expect(res.status).not.toHaveBeenCalled();
     expect(res.json).toHaveBeenCalledWith({ lastItemPlayed: null });
+    expect(libraryService.getLastItemPlayed.mock.calls[0][1]).toEqual({ withPresign: true, appVersion: 'ios/6.2.0' });
   });
 });
 

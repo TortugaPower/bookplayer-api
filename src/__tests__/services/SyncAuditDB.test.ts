@@ -31,7 +31,7 @@ describe('SyncAuditDB', () => {
     status_code: 200,
     outcome: 'applied',
     error_message: null,
-    app_version: '2023-10-29',
+    app_version: 'ios/6.2.0',
   });
 
   describe('record', () => {

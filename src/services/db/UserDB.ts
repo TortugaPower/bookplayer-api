@@ -193,12 +193,12 @@ export class UserDB {
   async getClientID(
     params: { origin: string },
     trx?: Knex.Transaction,
-  ): Promise<{ apple_id: string; app_version: string }> {
+  ): Promise<{ apple_id: string }> {
     try {
       const db = trx || this.db;
       const client = await db('apple_clients')
         .where({ active: true, origin: params.origin })
-        .select(['apple_id', 'app_version'])
+        .select('apple_id')
         .first();
       return client;
     } catch (err) {

@@ -97,8 +97,16 @@ describe('CloudFrontService.getSignedUrl', () => {
     expect(decodeURIComponent(path)).toBe(`/${key}`);
   });
 
+  it('answers null when switched off, without an error for every link', () => {
+    delete process.env.CLOUDFRONT_URL;
+
+    expect(service.getSignedUrl('owner/root/1_Book.m4b')).toBeNull();
+
+    expect(mockLoggerService.log).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ['not configured', undefined],
+    ['given no key', undefined],
     ['given a broken key', '-----BEGIN PRIVATE KEY-----\nnope\n-----END PRIVATE KEY-----'],
   ])('answers null when %s, without logging whose file it was', (_, privateKey) => {
     if (privateKey) process.env.CLOUDFRONT_PRIVATE_KEY = privateKey;

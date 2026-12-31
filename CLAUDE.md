@@ -29,7 +29,7 @@ yarn dev
                              ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                  Router Layer (/src/api/)                   │
-│   UserRouter │ PasskeyRouter │ LibraryRouter │ StorageRouter│
+│          UserRouter │ PasskeyRouter │ LibraryRouter         │
 └────────────────────────────┬────────────────────────────────┘
                              │
                              ▼
@@ -64,11 +64,10 @@ src/
 │   ├── UserRouter.ts      # /v1/user routes
 │   ├── PasskeyRouter.ts   # /v1/passkey routes
 │   ├── LibraryRouter.ts   # /v1/library routes
-│   ├── StorageRouter.ts   # /v1/storage routes
 │   ├── RetentionMessagingRouter.ts  # /v1/retention routes
 │   └── middlewares/
 │       ├── auth.ts        # JWT validation
-│       ├── version.ts     # App version check
+│       ├── version.ts     # Reads which app and version sent the request
 │       └── subscription.ts # Subscription check
 ├── controllers/           # HTTP handlers
 ├── services/              # Business logic
@@ -207,7 +206,7 @@ app.use(jsonBody);                     // Parse JSON, 100 KB (POST /v1/library/s
 app.use(compress());                   // Gzip compression
 app.use(helmet());                     // Security headers
 app.use(authMiddleware);              // JWT validation → sets req.user
-app.use(versionMiddleware.check());   // Version compatibility
+app.use(appVersion);                  // x-app-version → sets req.app_version
 app.use('/v1', routerHttp.get());     // Mount routes
 app.use(handleError);                 // Global error handler
 ```
@@ -340,7 +339,7 @@ npx knex migrate:rollback
 | Method | Path | Description | Auth |
 |--------|------|-------------|------|
 | GET | `/` | Check auth status | Optional |
-| POST | `/login` | Apple or Google ID token login (the token's issuer picks the verifier; Android is always Google) | No |
+| POST | `/login` | Apple or Google ID token login (the token's issuer picks the verifier) | No |
 | GET | `/logout` | Logout | Yes |
 | POST | `/second_onboarding` | Onboarding flow | Yes |
 | POST | `/events` | Track user events | Yes |
@@ -395,15 +394,6 @@ their usual body, empty when nothing merged. A book meeting a container never me
 | GET | `/keys` | Synced keys (**deprecated**: still served for shipped builds' first-sync / tier-change pass; new clients use `/status`) |
 | POST | `/uuids` | Match client uuids to rows: up to 1,000 path → uuid pairs, parsed by the route with a 5 MB limit after `checkSubscription` and `requireCloudData` (1,000 pairs at the average 72-byte path are about 114 KB, over the 100 KB default) |
 | POST | `/status` | The missing-items pass: of the client's uuids (the whole library, one body, parsed by the route with a 5 MB limit after `checkSubscription` and `requireCloudData`; `jsonBody` keeps every route but this one and `/uuids` at 100 KB), which no row has, active or deleted (`unknown`: register them), and which are active books with no file in S3 (`unsynced`: upload them by uuid). Contract in `docs/multipart-uploads.md` |
-
-### Storage Routes (`/v1/storage`)
-
-| Method | Path | Description | Auth |
-|--------|------|-------------|------|
-| GET | `/items` | List S3 objects | Yes |
-| GET | `/url` | Get presigned URL | Yes |
-| POST | `/upload` | Upload file | Yes |
-
 
 ### Retention Routes (`/v1/retention`)
 
@@ -467,18 +457,19 @@ const exists = await this._s3.objectExists(key);
 ### Downloads through CloudFront
 
 With `sign=true`, listings (PRO) and the resume item carry a link per book and cover. `LibraryService.downloadSigner`
-decides who signs them: CloudFront (`CloudFrontService`) for the accounts the `cloudfront_downloads` row of the `configs`
-table names, S3 for everyone else and when the signing key is missing or unreadable. Uploads always go straight to S3.
+decides who signs them: CloudFront (`CloudFrontService`) for a request that says which app version sent it, S3 for the
+rest and when the signing key is missing or unreadable. Uploads always go straight to S3.
 
-```sql
-UPDATE configs SET value = '1,2', updated_at = now() WHERE config = 'cloudfront_downloads';  -- only these user ids
-UPDATE configs SET value = 'all', updated_at = now() WHERE config = 'cloudfront_downloads';  -- everyone
-UPDATE configs SET value = '',    updated_at = now() WHERE config = 'cloudfront_downloads';  -- nobody: back to S3
-```
+An app says so in the `x-app-version` header, as `name/X.Y.Z`: `ios/6.2.0`, `watchos/…`, `android/…`, `wearos/…`, `web/…`
+or `desktop/…` (`appVersion` in `version.ts` puts it in `req.app_version`). Each app starts sending it in the release that
+is ready for CloudFront links, so there is no list of versions to keep. To go back to S3 links:
 
-Each process remembers the value for a minute (`ConfigService`), so a change needs no deploy. A CloudFront link works for
-7 days, whatever the setting says later. S3's are signed for 7 days too, but stop within hours, when the ECS role
-credentials that signed them rotate. CloudFront answers 403, not 404, for a file that isn't in the bucket.
+- **Everyone:** remove `CLOUDFRONT_URL` from `docker/ecs/task-definition.json` and deploy.
+- **One bad release:** add a condition on its name and version to `downloadSigner` and deploy. Builds made between releases
+  carry the last release's number, so raise that app's number on its main branch before testing the fix.
+
+CloudFront links already given out keep working for up to 7 days. S3's are signed for 7 days too, but stop within hours,
+when the ECS role credentials that signed them rotate. CloudFront answers 403, not 404, for a file that isn't in the bucket.
 
 ### Redis Cache
 
@@ -693,8 +684,7 @@ describe('MyService', () => {
 |----------|-------------|
 | `LOG_LEVEL` | debug / info / warn / error |
 | `REDIS_URL` | Redis connection URL |
-| `CORS_ORIGIN` | Allowed CORS origins |
-| `WEBAUTHN_WEB_ORIGINS` | Comma-separated web origins allowed to complete passkey ceremonies besides `https://<WEBAUTHN_RP_ID>` and `ANDROID_RELEASE_HASH`; production sets `https://web.bookplayer.app` (which keeps `WEBAUTHN_RP_ID=bookplayer.app`, so its passkeys are the ones iOS and Android use). Each entry must be a bare `https` origin (no path or trailing slash); `http://localhost:<port>` is allowed only outside production. A malformed entry fails the boot |
+| `WEB_ORIGINS` | Comma-separated origins of our web apps: they may call this API from a browser (CORS), and complete passkey ceremonies besides `https://<WEBAUTHN_RP_ID>` and `ANDROID_RELEASE_HASH`; production sets `https://web.bookplayer.app` (which keeps `WEBAUTHN_RP_ID=bookplayer.app`, so its passkeys are the ones iOS and Android use). Each entry must be a bare `https` origin (no path or trailing slash); `http://localhost:<port>` is allowed only outside production. A malformed entry fails the boot |
 | `UPLOAD_PART_URL_TTL_SECONDS` | Development only (ignored when `NODE_ENV=production`): multipart part-URL lifetime (default and max 604800), to test expired URLs |
 | `CLOUDFRONT_URL` | Base URL of the distribution that serves the library bucket, with `https://` and no trailing slash. Without all three `CLOUDFRONT_*` values every download link is an S3 one |
 | `CLOUDFRONT_KEY_PAIR_ID` | Id of the public key in the distribution's key group |
@@ -716,7 +706,7 @@ Routers are `express.Router()` modules (not classes): the file instantiates the 
 3. Add a service method if the endpoint needs orchestration beyond a plain DB read (`src/services/*Service.ts`). camelCase only.
 4. Add query methods to the appropriate DB class (`src/services/db/*DB.ts`) — every `db('table')` call lives here. camelCase, optional `trx?: Knex.Transaction` for composition.
 
-Middlewares are plain exported functions (not classes) — import them by name and pass them straight to `router.use(...)` or the route call, e.g. `checkSubscription`, `checkVersion`.
+Middlewares are plain exported functions (not classes) — import them by name and pass them straight to `router.use(...)` or the route call, e.g. `checkSubscription`, `appVersion`.
 
 ### Adding a New Database Table
 

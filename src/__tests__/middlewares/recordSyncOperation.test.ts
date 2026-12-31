@@ -229,7 +229,7 @@ describe('recordSyncOperation middleware', () => {
       route: { path: '/rename' },
       user: { id_user: 7 },
       body: { relativePath: 'Old', newName: 'New', uuid: 'not-a-uuid' },
-      app_version: '2023-10-29',
+      app_version: 'ios/6.2.0',
     };
     const res = makeRes();
     const next = jest.fn();
