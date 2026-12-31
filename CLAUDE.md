@@ -464,6 +464,22 @@ const url = await this._s3.getPresignedUrl(key);
 const exists = await this._s3.objectExists(key);
 ```
 
+### Downloads through CloudFront
+
+With `sign=true`, listings (PRO) and the resume item carry a link per book and cover. `LibraryService.downloadSigner`
+decides who signs them: CloudFront (`CloudFrontService`) for the accounts the `cloudfront_downloads` row of the `configs`
+table names, S3 for everyone else and when the signing key is missing or unreadable. Uploads always go straight to S3.
+
+```sql
+UPDATE configs SET value = '1,2', updated_at = now() WHERE config = 'cloudfront_downloads';  -- only these user ids
+UPDATE configs SET value = 'all', updated_at = now() WHERE config = 'cloudfront_downloads';  -- everyone
+UPDATE configs SET value = '',    updated_at = now() WHERE config = 'cloudfront_downloads';  -- nobody: back to S3
+```
+
+Each process remembers the value for a minute (`ConfigService`), so a change needs no deploy. A CloudFront link works for
+7 days, whatever the setting says later. S3's are signed for 7 days too, but stop within hours, when the ECS role
+credentials that signed them rotate. CloudFront answers 403, not 404, for a file that isn't in the bucket.
+
 ### Redis Cache
 
 ```typescript
@@ -680,6 +696,9 @@ describe('MyService', () => {
 | `CORS_ORIGIN` | Allowed CORS origins |
 | `WEBAUTHN_WEB_ORIGINS` | Comma-separated web origins allowed to complete passkey ceremonies besides `https://<WEBAUTHN_RP_ID>` and `ANDROID_RELEASE_HASH`; production sets `https://web.bookplayer.app` (which keeps `WEBAUTHN_RP_ID=bookplayer.app`, so its passkeys are the ones iOS and Android use). Each entry must be a bare `https` origin (no path or trailing slash); `http://localhost:<port>` is allowed only outside production. A malformed entry fails the boot |
 | `UPLOAD_PART_URL_TTL_SECONDS` | Development only (ignored when `NODE_ENV=production`): multipart part-URL lifetime (default and max 604800), to test expired URLs |
+| `CLOUDFRONT_URL` | Base URL of the distribution that serves the library bucket, with `https://` and no trailing slash. Without all three `CLOUDFRONT_*` values every download link is an S3 one |
+| `CLOUDFRONT_KEY_PAIR_ID` | Id of the public key in the distribution's key group |
+| `CLOUDFRONT_PRIVATE_KEY` | Its private half, PEM (ECDSA P-256 or RSA 2048) |
 
 ## Common Tasks
 

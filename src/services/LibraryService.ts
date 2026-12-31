@@ -30,6 +30,8 @@ import {
 } from '../utils';
 import { LibraryDB, externalResourceRowToApi } from './db/LibraryDB';
 import { StoragePrefixService } from './StoragePrefixService';
+import { ConfigService } from './ConfigService';
+import { CloudFrontService } from './CloudFrontService';
 import { ApiError, ApiErrorCode } from '../types/apiError';
 
 /**
@@ -55,7 +57,27 @@ export class LibraryService {
     private _storage: StorageService = new StorageService(),
     private _libraryDB: LibraryDB = new LibraryDB(),
     private _prefix: StoragePrefixService = new StoragePrefixService(),
+    private _config: ConfigService = new ConfigService(),
+    private _cloudfront: CloudFrontService = new CloudFrontService(),
   ) {}
+
+  /**
+   * Signs a listing's download links, or the resume item's: CloudFront for the
+   * accounts its setting names, S3 for everyone else. If CloudFront signing fails
+   * (a missing or unreadable key), the remaining links are S3 ones, so the library
+   * still loads. Uploads always go straight to S3.
+   */
+  private async downloadSigner(
+    user: User,
+  ): Promise<(key: string) => Promise<{ url: string; expires_in: number }>> {
+    let viaCloudFront = await this._config.usesCloudFrontDownloads(user.id_user);
+    return async (key) => {
+      const link = viaCloudFront ? this._cloudfront.getSignedUrl(key) : null;
+      if (link) return link;
+      viaCloudFront = false;
+      return this._storage.getPresignedUrl({ key, type: StorageAction.GET });
+    };
+  }
 
   async parseLibraryItemDb(
     item: LibraryItemDB | LibraryItem,
@@ -220,6 +242,9 @@ export class LibraryService {
       const storagePrefix = options.withPresign
         ? await this._prefix.getPrefix(user)
         : null;
+      const signDownload = options.withPresign
+        ? await this.downloadSigner(user)
+        : null;
       for (let index = 0; index < objectDB.length; index++) {
         const itemDb = objectDB[index];
         let fileUrl: string = null;
@@ -242,17 +267,15 @@ export class LibraryService {
           default: // deprecated old part
             if (options.withPresign && user.subscriptions && user.subscriptions.includes(SubscriptionTierEnum.PRO)) {
               const originalFile = itemDb.source_path || itemDb.key;
-              const { url } = await this._storage.getPresignedUrl({
-                key: `${storagePrefix}/${originalFile}`,
-                type: StorageAction.GET,
-              });
+              const { url } = await signDownload(
+                `${storagePrefix}/${originalFile}`,
+              );
               fileUrl = url;
 
               if (itemDb.thumbnail) {
-                const { url } = await this._storage.getPresignedUrl({
-                  key: `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
-                  type: StorageAction.GET,
-                });
+                const { url } = await signDownload(
+                  `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
+                );
                 thumbnail = url;
               }
             }
@@ -1388,18 +1411,17 @@ export class LibraryService {
           if (options.withPresign) {
             const originalFile = item.source_path || itemDb.key;
             const storagePrefix = await this._prefix.getPrefix(user);
-            const { url, expires_in } = await this._storage.getPresignedUrl({
-              key: `${storagePrefix}/${originalFile}`,
-              type: StorageAction.GET,
-            });
+            const signDownload = await this.downloadSigner(user);
+            const { url, expires_in } = await signDownload(
+              `${storagePrefix}/${originalFile}`,
+            );
             item.url = url;
             item.expires_in = expires_in;
 
             if (itemDb.thumbnail) {
-              const { url } = await this._storage.getPresignedUrl({
-                key: `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
-                type: StorageAction.GET,
-              });
+              const { url } = await signDownload(
+                `${storagePrefix}_thumbnail/${itemDb.thumbnail}`,
+              );
               item.thumbnail = url;
             }
           }
