@@ -5,8 +5,8 @@ import { UserDB } from '../../services/db/UserDB';
 const userDB = new UserDB();
 
 /**
- * Reads the signed-in user from the request's token, and never refuses a
- * request by itself: without a valid token, `req.user` stays empty.
+ * Reads the signed-in user from the request's token. Without a valid one,
+ * `req.user` stays empty and the request goes on.
  *
  * Tokens never expire, so a deleted account's is still valid. It counts as no
  * token, and `req.accountDeleted` says why: `checkSubscription` answers that the

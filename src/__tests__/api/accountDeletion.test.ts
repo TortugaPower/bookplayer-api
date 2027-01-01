@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, jest } from '@jest/globals';
 import express from 'express';
+import { Server } from 'http';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 
@@ -29,17 +30,22 @@ describe('a deleted account', () => {
   };
   const DELETED = { message: 'The account has been successfully deleted' };
 
-  let app: express.Express;
+  let app: Server;
   let apple: { sub: string; email: string };
   const subs: string[] = [];
 
-  beforeAll(() => {
+  beforeAll(async () => {
     process.env.SYNC_AUDIT_ENABLED = 'true';
-    app = express();
-    app.use(express.json());
-    app.use(authMiddleware);
-    app.use('/v1', router);
-    app.use(handleError);
+    const api = express();
+    api.use(express.json());
+    api.use(authMiddleware);
+    api.use('/v1', router);
+    api.use(handleError);
+    // On 127.0.0.1 itself: given an app, supertest listens on every address, and a program
+    // that already holds the same port on 127.0.0.1 answers in its place (on a Mac)
+    await new Promise<void>((resolve) => {
+      app = api.listen(0, '127.0.0.1', resolve);
+    });
     mockVerifyAppleToken.mockImplementation(async () => apple);
   });
 
@@ -51,6 +57,7 @@ describe('a deleted account', () => {
 
   afterAll(async () => {
     delete process.env.SYNC_AUDIT_ENABLED;
+    await new Promise((resolve) => app.close(resolve));
     const db = getDb();
     const users = (await db('users').whereIn('external_id', subs).select('id_user')).map((u) => u.id_user);
     for (const table of ['sync_operations', 'user_preferences', 'library_items', 'webauthn_challenges', 'auth_methods', 'user_devices']) {

@@ -488,6 +488,9 @@ describe('UserServices.deleteAccount', () => {
       });
     await createTestAuthMethod(trx, { user_id: user.id_user, auth_type: 'apple', external_id: user.external_id });
     await trx('user_devices').insert({ user_id: user.id_user, session: 'phone', device_os: 'ios' });
+    // The whole test is one transaction, with one now(): only a write can bring these up to it
+    await trx('auth_methods').where({ user_id: user.id_user }).update({ updated_at: '2024-01-01' });
+    await trx('user_devices').where({ user_id: user.id_user }).update({ updated_at: '2024-01-01' });
     return user;
   };
   const row = (id_user: number) => getTestTransaction()('users').where({ id_user }).first();
@@ -500,7 +503,7 @@ describe('UserServices.deleteAccount', () => {
     const deleted = await row(user.id_user);
     expect(deleted.active).toBe(false);
     expect(Date.now() - deleted.deleted_at.getTime()).toBeLessThan(60_000);
-    // What tells a deletion from a merge, and what undoing it goes by
+    // What undoing it goes by
     for (const table of ['auth_methods', 'user_devices']) {
       const closed = await getTestTransaction()(table)
         .where({ user_id: user.id_user, active: false })
@@ -548,12 +551,20 @@ describe('UserDB.isDeleted', () => {
     (userDB as any)._logger = mockLoggerService;
   });
 
-  it('is true only for an account that was closed', async () => {
-    const live = await createTestUser(getTestTransaction(), { email: 'live@example.com' });
-    const closed = await createTestUser(getTestTransaction(), { email: 'closed@example.com', active: false });
+  it('goes by the date', async () => {
+    const trx = getTestTransaction();
+    const live = await createTestUser(trx, { email: 'live@example.com' });
+    const merged = await createTestUser(trx, { email: 'merged@example.com', active: false });
+    const deleted = await createTestUser(trx, { email: 'deleted@example.com', active: false });
+    await trx('users').where({ id_user: deleted.id_user }).update({ deleted_at: trx.fn.now() });
 
     expect(await userDB.isDeleted(live.id_user)).toBe(false);
-    expect(await userDB.isDeleted(closed.id_user)).toBe(true);
+    expect(await userDB.isDeleted(merged.id_user)).toBe(false);
+    expect(await userDB.isDeleted(deleted.id_user)).toBe(true);
+  });
+
+  it('is true without a row, which would otherwise get an empty library', async () => {
+    expect(await userDB.isDeleted(2_000_000_000)).toBe(true);
   });
 
   it("is null when the read fails, so it can't pass for an account that exists", async () => {

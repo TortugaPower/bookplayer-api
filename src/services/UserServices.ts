@@ -141,7 +141,7 @@ export class UserServices {
   }
 
   /**
-   * Closes the account and writes the date. Its rows are erased 7 days later, by
+   * Closes the account and writes the date. Its data is erased 7 days later, by
    * the nightly job (docs/account-deletion.md).
    */
   async deleteAccount(

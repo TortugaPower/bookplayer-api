@@ -1,9 +1,9 @@
 import type { Knex } from 'knex';
 
-// What a deleted account leaves behind (docs/account-deletion.md):
-// - `deleted_at`: when it was deleted. Only the delete request writes it, so it
-//   tells a deleted account from one that was merged into another, which is
-//   inactive too. Its rows are erased 7 days later.
+// Deleting an account (docs/account-deletion.md):
+// - `deleted_at`: when it was deleted. It ends the account's tokens, and 7 days
+//   later its data is erased, all but this row. An account that was merged into
+//   another is inactive too, but has no date.
 // - `deleted_email_sha256`: which S3 folder was theirs, for an account whose
 //   folder is named by its email. The email itself is erased.
 export async function up(knex: Knex): Promise<void> {

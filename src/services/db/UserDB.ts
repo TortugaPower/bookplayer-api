@@ -164,8 +164,9 @@ export class UserDB {
   }
 
   /**
-   * Whether the account was deleted, or merged into another one: its tokens are
-   * no longer good for anything. Null when the read fails.
+   * Whether the account was deleted, which ends its tokens. Not one that was
+   * merged into another: it's inactive too, but never erased. Null when the read
+   * fails.
    */
   async isDeleted(
     user_id: number,
@@ -174,10 +175,10 @@ export class UserDB {
     try {
       const db = trx || this.db;
       const row = await db('users')
-        .select('active')
+        .select('deleted_at')
         .where({ id_user: user_id })
         .first();
-      return row?.active === false;
+      return !row || row.deleted_at !== null;
     } catch (err) {
       this._logger.log(
         {

@@ -218,9 +218,8 @@ The auth middleware (`src/api/middlewares/auth.ts`):
 - Verifies signature with `APP_SECRET`
 - Sets `req.user = { id_user, email, external_id, time }`
 - Non-blocking: continues even if token is invalid
-- Reads `users.active` on every signed-in request, since tokens never expire. A deleted (or merged) account's token counts
-  as no token, with `req.accountDeleted = true`; a failed read is a 500, never "the account exists"
-  (`docs/account-deletion.md`)
+- Reads `users.deleted_at` on every signed-in request, since tokens never expire. A deleted account's token counts as no
+  token, with `req.accountDeleted = true`; a failed read is a 500, never "the account exists" (`docs/account-deletion.md`)
 
 ### 3. Controller Pattern
 

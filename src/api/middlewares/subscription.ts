@@ -15,8 +15,7 @@ export const checkSubscription = async (
   try {
     if (req.accountDeleted) {
       return res.status(400).json({
-        // Shown to the person by the apps, and true for a merged account too:
-        // signing in again opens the one that was kept.
+        // Shown to the person by the apps
         message:
           'This BookPlayer account no longer exists. Sign out, then sign in again to keep syncing.',
         // The released apps know this code, and hold everything after the first
