@@ -5,7 +5,8 @@
 // without one is retried as before.
 export enum ApiErrorCode {
   // The subscription check failed. The apps confirm the lapse against
-  // RevenueCat before clearing their queues.
+  // RevenueCat before clearing their queues. Also sent for a deleted account,
+  // whatever its subscription, with `reason: 'account_deleted'`.
   NOT_SUBSCRIBED = 'not_subscribed',
   // Subscribed, but on a tier without this feature (e.g. LITE asking for S3).
   TIER_REQUIRED = 'tier_required',

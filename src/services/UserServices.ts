@@ -140,15 +140,18 @@ export class UserServices {
     return this._userDB.getUserByExternalId(external_ids, trx);
   }
 
+  /**
+   * Closes the account and writes the date. Its data is erased 7 days later, by
+   * the nightly job (docs/account-deletion.md).
+   */
   async deleteAccount(
-    user_id: number,
-    external_id?: string,
+    { id_user: user_id, email, external_id }: User,
     trx?: Knex.Transaction,
   ): Promise<boolean> {
     const tx = trx || (await this.db.transaction());
     try {
       await this._userDB.softDeleteUserDevices(user_id, tx);
-      await this._userDB.softDeleteUser(user_id, tx);
+      await this._userDB.softDeleteUser(user_id, email, tx);
       await this._userDB.softDeleteAuthMethods(user_id, tx);
       if (!trx) await tx.commit();
       if (external_id) {

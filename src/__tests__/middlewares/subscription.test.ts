@@ -52,6 +52,19 @@ describe('checkSubscription middleware', () => {
     expect(mockIsActive).not.toHaveBeenCalled();
   });
 
+  it('tells a deleted account apart, with the code the released apps stop on, and without asking RC', async () => {
+    req = { accountDeleted: true };
+    await checkSubscription(req, res, next);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({
+      message: 'This BookPlayer account no longer exists. Sign out, then sign in again to keep syncing.',
+      error: 'not_subscribed',
+      reason: 'account_deleted',
+    });
+    expect(next).not.toHaveBeenCalled();
+    expect(mockIsActive).not.toHaveBeenCalled();
+  });
+
   it('calls next() when isActive returns true', async () => {
     mockIsActive.mockResolvedValue({ active: true, verified: 'local', subscriptions: [] });
     await checkSubscription(req, res, next);

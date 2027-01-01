@@ -13,6 +13,19 @@ export const checkSubscription = async (
   next: INext,
 ): Promise<void> => {
   try {
+    if (req.accountDeleted) {
+      return res.status(400).json({
+        // Shown to the person by the apps
+        message:
+          'This BookPlayer account no longer exists. Sign out, then sign in again to keep syncing.',
+        // The released apps know this code, and hold everything after the first
+        // one. They would take a new code for a problem with a single task, and
+        // pile up one for every save while a book plays.
+        error: ApiErrorCode.NOT_SUBSCRIBED,
+        // For the apps to come, which can tell the two apart.
+        reason: 'account_deleted',
+      });
+    }
     const user = req.user;
     if (!user?.id_user) {
       return res.status(400).json({ message: 'the user is invalid' });

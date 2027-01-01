@@ -65,8 +65,9 @@ Decided with the maintainer from 2026-11-25 to 2026-11-29.
 - `into_item_id` is the survivor's row id, never its uuid: a row id doesn't change, a uuid can.
 - One hop: when a survivor is later merged into another item, the pointers into it move to the new
   survivor in the same transaction (indexed by `library_item_merges_into`).
-- No foreign keys: adding one locks `library_items` or `users` while the deploy's migration runs, and
-  neither table's rows are ever hard-deleted. A pointer to a missing row resolves to nothing.
+- No foreign keys: adding one locks `library_items` or `users` while the deploy's migration runs. Items are
+  only hard-deleted along with their whole account (`docs/account-deletion.md`), pointers included, and a
+  pointer to a missing row resolves to nothing.
 
 A pointer is only ever recorded for a uuid with no active row of its own, so a lookup finds the uuid's own
 row when it has one and the survivor otherwise:

@@ -166,6 +166,10 @@ Scheduler (`sync-audit-reaper-schedule`, 09:30 UTC). It executes
 connects via RDS IAM auth over the VPC (no Secrets Manager, no NAT). The API repo
 deliberately owns no retention code.
 
+A deleted account's rows go with the rest of its data, 7 days after the deletion
+(decided 2026-12-31, `docs/account-deletion.md`): they hold book titles, paths and the
+address of an AudiobookShelf server. This replaces the note in the table's migration.
+
 ## Phasing
 - **P1 — envelope middleware + noise filters (this plan):** `recordSyncOperation`
   middleware, `SyncAuditDB`, migration, fingerprint/predicate helper, retention
