@@ -43,8 +43,9 @@ listing, and lose its books. So:
 2. After the first erase, never go back to a version of the API without it. Before any such rollback, switch the nightly job
    to its dry run.
 3. The job erases only accounts with a `deleted_at`, and leaves the `users` row: its dates, `external_id`,
-   `storage_uses_external_id` and `deleted_email_sha256` stay, and only the email goes. `subscription_events`, `user_events`
-   and `glacier_migrations` stay as well. Everything else about the person goes, the sync log included.
+   `storage_uses_external_id` and `deleted_email_sha256` stay. Only the email goes: it becomes `deleted-<id_user>`, which the
+   undo below checks for. `subscription_events`, `user_events` and `glacier_migrations` stay as well. Everything else about
+   the person goes, the sync log included.
 
 A new table with a person's data has to be added to the job.
 
