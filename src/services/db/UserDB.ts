@@ -163,6 +163,34 @@ export class UserDB {
     }
   }
 
+  /**
+   * Whether the account was deleted, or merged into another one: its tokens are
+   * no longer good for anything. Null when the read fails.
+   */
+  async isDeleted(
+    user_id: number,
+    trx?: Knex.Transaction,
+  ): Promise<boolean | null> {
+    try {
+      const db = trx || this.db;
+      const row = await db('users')
+        .select('active')
+        .where({ id_user: user_id })
+        .first();
+      return row?.active === false;
+    } catch (err) {
+      this._logger.log(
+        {
+          origin: 'UserDB.isDeleted',
+          message: err.message,
+          data: { user_id },
+        },
+        'error',
+      );
+      return null;
+    }
+  }
+
   async softDeleteUserDevices(
     user_id: number,
     trx?: Knex.Transaction,
@@ -173,10 +201,27 @@ export class UserDB {
       .where({ active: true, user_id });
   }
 
-  async softDeleteUser(user_id: number, trx?: Knex.Transaction): Promise<void> {
+  /**
+   * `tokenEmail` names the S3 folder of an account that isn't on external_id yet
+   * (`StoragePrefixService`), and can differ from the account's own email.
+   */
+  async softDeleteUser(
+    user_id: number,
+    tokenEmail: string,
+    trx?: Knex.Transaction,
+  ): Promise<void> {
     const db = trx || this.db;
     await db('users')
-      .update({ updated_at: db.fn.now(), active: false })
+      .update({
+        updated_at: db.fn.now(),
+        deleted_at: db.fn.now(),
+        deleted_email_sha256: db.raw(
+          `CASE WHEN storage_uses_external_id THEN NULL
+           ELSE encode(sha256(convert_to(?, 'UTF8')), 'hex') END`,
+          [tokenEmail],
+        ),
+        active: false,
+      })
       .where({ active: true, id_user: user_id });
   }
 

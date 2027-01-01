@@ -218,6 +218,9 @@ The auth middleware (`src/api/middlewares/auth.ts`):
 - Verifies signature with `APP_SECRET`
 - Sets `req.user = { id_user, email, external_id, time }`
 - Non-blocking: continues even if token is invalid
+- Reads `users.active` on every signed-in request, since tokens never expire. A deleted (or merged) account's token counts
+  as no token, with `req.accountDeleted = true`; a failed read is a 500, never "the account exists"
+  (`docs/account-deletion.md`)
 
 ### 3. Controller Pattern
 
@@ -344,7 +347,7 @@ npx knex migrate:rollback
 | POST | `/second_onboarding` | Onboarding flow | Yes |
 | POST | `/events` | Track user events | Yes |
 | POST | `/revenuecat` | Subscription webhook | Header |
-| DELETE | `/delete` | Delete account | Yes |
+| DELETE | `/delete` | Close the account; its data is erased 7 days later by a nightly job (`docs/account-deletion.md`). Answers success again when it's already deleted | Yes |
 
 ### Passkey Routes (`/v1/passkey`)
 
@@ -575,7 +578,7 @@ from services and let the controller's `sendLibraryError` answer it.
 
 | error | HTTP | Meaning |
 |---|---|---|
-| `not_subscribed` | 400 | `checkSubscription` failed, confirmed by RevenueCat. If RC couldn't be reached, the same 400 goes out without the code |
+| `not_subscribed` | 400 | `checkSubscription` failed, confirmed by RevenueCat. If RC couldn't be reached, the same 400 goes out without the code. With `reason: "account_deleted"`, the account no longer exists: the released apps know this code and stop, and `message` tells the person to sign in again |
 | `tier_required` | 403 | Subscribed, but not on a tier with this feature, confirmed live by RevenueCat; same rule when RC is unreachable |
 | `item_not_found` | 404 | No row, active or deleted, has the uuid (or, without one, the key) the request names. An item the user **deleted** answers success with nothing changed (its intent no longer applies), checked through `LibraryService.confirmDeleted` |
 | `uuid_conflict` | 409 | `PUT /`: the uuid already belongs to an item of a different type |
@@ -714,6 +717,7 @@ Middlewares are plain exported functions (not classes) — import them by name a
 2. Define schema in migration file
 3. Run migration: `npx knex migrate:latest`
 4. Add TypeScript types in `src/types/`
+5. If it holds anything about a person, add it to the nightly erase of deleted accounts (`docs/account-deletion.md`)
 
 ### Adding a New Environment Variable
 

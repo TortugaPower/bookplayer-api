@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
+import { createHash } from 'crypto';
 import { UserServices } from '../../services/UserServices';
+import { UserDB } from '../../services/db/UserDB';
 import {
   getTestTransaction,
   mockLoggerService,
@@ -459,5 +461,106 @@ describe('UserServices - verifyGoogleToken', () => {
     expect(mockLoggerService.log).toHaveBeenCalled();
     const logged = JSON.stringify(mockLoggerService.log.mock.calls);
     expect(logged).not.toContain('bad-token');
+  });
+});
+
+describe('UserServices.deleteAccount', () => {
+  const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+  let service: UserServices;
+
+  beforeEach(() => {
+    service = new UserServices();
+    (service as any)._logger = mockLoggerService;
+    (service as any).db = getTestTransaction();
+    (service as any)._userDB.db = getTestTransaction();
+    (service as any)._userDB._logger = mockLoggerService;
+  });
+
+  const account = async (overrides: { email?: string; storage_uses_external_id?: boolean } = {}) => {
+    const trx = getTestTransaction();
+    const user = await createTestUser(trx, { email: overrides.email });
+    await trx('users')
+      .where({ id_user: user.id_user })
+      .update({
+        storage_uses_external_id: overrides.storage_uses_external_id ?? true,
+        created_at: '2024-01-01',
+        updated_at: '2024-01-01',
+      });
+    await createTestAuthMethod(trx, { user_id: user.id_user, auth_type: 'apple', external_id: user.external_id });
+    await trx('user_devices').insert({ user_id: user.id_user, session: 'phone', device_os: 'ios' });
+    return user;
+  };
+  const row = (id_user: number) => getTestTransaction()('users').where({ id_user }).first();
+
+  it('writes the date, and closes the sign-ins and devices at that same instant', async () => {
+    const user = await account();
+
+    expect(await service.deleteAccount(user)).toBe(true);
+
+    const deleted = await row(user.id_user);
+    expect(deleted.active).toBe(false);
+    expect(Date.now() - deleted.deleted_at.getTime()).toBeLessThan(60_000);
+    // What tells a deletion from a merge, and what undoing it goes by
+    for (const table of ['auth_methods', 'user_devices']) {
+      const closed = await getTestTransaction()(table)
+        .where({ user_id: user.id_user, active: false })
+        .whereRaw('updated_at = (SELECT deleted_at FROM users WHERE id_user = ?)', [user.id_user]);
+      expect(closed).toHaveLength(1);
+    }
+    // Erased a week later, not now
+    expect(deleted.email).toBe(user.email);
+  });
+
+  it("keeps a hash of the folder's name when the account's files are under its email", async () => {
+    const user = await account({ email: 'Jane@example.com', storage_uses_external_id: false });
+
+    // The folder is named by the token's email, which for "Hide My Email" can be another one
+    await service.deleteAccount({ ...user, email: 'x7k@privaterelay.appleid.com' });
+
+    expect((await row(user.id_user)).deleted_email_sha256).toBe(sha256('x7k@privaterelay.appleid.com'));
+  });
+
+  it('keeps none when they are under external_id, which stays on the row', async () => {
+    const user = await account();
+
+    await service.deleteAccount(user);
+
+    expect((await row(user.id_user)).deleted_email_sha256).toBeNull();
+  });
+
+  it('touches no other account', async () => {
+    const user = await account();
+    const other = await account({ email: 'other@example.com' });
+    const before = await row(other.id_user);
+
+    await service.deleteAccount(user);
+
+    expect(await row(other.id_user)).toEqual(before);
+  });
+});
+
+describe('UserDB.isDeleted', () => {
+  let userDB: UserDB;
+
+  beforeEach(() => {
+    userDB = new UserDB();
+    (userDB as any).db = getTestTransaction();
+    (userDB as any)._logger = mockLoggerService;
+  });
+
+  it('is true only for an account that was closed', async () => {
+    const live = await createTestUser(getTestTransaction(), { email: 'live@example.com' });
+    const closed = await createTestUser(getTestTransaction(), { email: 'closed@example.com', active: false });
+
+    expect(await userDB.isDeleted(live.id_user)).toBe(false);
+    expect(await userDB.isDeleted(closed.id_user)).toBe(true);
+  });
+
+  it("is null when the read fails, so it can't pass for an account that exists", async () => {
+    (userDB as any).db = () => {
+      throw new Error('connection lost');
+    };
+
+    expect(await userDB.isDeleted(1)).toBeNull();
   });
 });

@@ -172,22 +172,24 @@ export class UserController {
     req: IRequest,
     res: IResponse,
   ): Promise<IResponse> {
+    const message = 'The account has been successfully deleted';
+    // Asked again, because the first answer never reached the app. Refusing would
+    // leave it signed in to an account that no longer exists.
+    if (req.accountDeleted) return res.json({ message });
+
     const user = req.user;
     if (!user) {
       res.status(403).json({ message: 'The user is invalid' });
       return;
     }
-    const deleted = await this._userService.deleteAccount(
-      user.id_user,
-      user.external_id,
-    );
+    const deleted = await this._userService.deleteAccount(user);
     if (!deleted) {
       res
         .status(400)
         .json({ message: 'There is a problem deleting the account' });
       return;
     }
-    return res.json({ message: 'The account has been successfully deleted' });
+    return res.json({ message });
   }
 
   public async secondOnboarding(
