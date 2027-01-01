@@ -135,6 +135,18 @@ describe('a deleted account', () => {
     expect(await getDb()('users').where({ id_user }).first()).toEqual(before);
   });
 
+  it('really deletes an account that was deleted before there was a date, and stayed in use', async () => {
+    const { token, id_user } = await subscriber();
+    await getDb()('users').where({ id_user }).update({ active: false });
+    expect((await saveSort(token, 'title')).status).toBe(200);
+
+    const deleted = await request(app).delete('/v1/user/delete').set(as(token));
+
+    expect([deleted.status, deleted.body]).toEqual([200, DELETED]);
+    expect((await getDb()('users').where({ id_user }).first()).deleted_at).not.toBeNull();
+    expect((await saveSort(token, 'author')).body).toEqual(GONE);
+  });
+
   it('can sign up again with the same Apple ID, and only the new sign-in works', async () => {
     const { token: oldToken, id_user: oldId } = await subscriber();
     await request(app).delete('/v1/user/delete').set(as(oldToken));

@@ -223,7 +223,10 @@ export class UserDB {
         ),
         active: false,
       })
-      .where({ active: true, id_user: user_id });
+      // Not by `active`: an account deleted before there was a date is inactive
+      // and can still be in use, until it's deleted again
+      .where({ id_user: user_id })
+      .whereNull('deleted_at');
   }
 
   async softDeleteAuthMethods(
