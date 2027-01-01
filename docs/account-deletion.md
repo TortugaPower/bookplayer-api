@@ -49,8 +49,8 @@ listing, and lose its books. So:
 A new table with a person's data has to be added to the job.
 
 **Uploaded files** are cleaned up by hand, within 90 days. The folder is `external_id`, or the one whose name matches
-`deleted_email_sha256`. Someone who signed up again with the same Apple or Google account uses the same `external_id`
-folder, so first look for an active account with it: its files must stay.
+`deleted_email_sha256`, and its covers are in `<folder>_thumbnail`. Someone who signed up again with the same Apple or Google
+account uses the same `external_id` folder, so first look for an active account with it: its files must stay.
 
 ## Undoing a deletion, within the 7 days
 
@@ -58,8 +58,15 @@ Use the ids, never the email: if they signed up again, two accounts have it. In 
 deletion does, or the unique indexes refuse the rest and nothing changes. What they saved in the new one goes with it 7 days
 later, so look at its library before. Their apps then have to sign in again.
 
+Once the nightly job has erased the account there's nothing to bring back: it would be an empty one, and an Android still
+signed in to it would remove its books. The first statement fails then, with `"deleted-<id>"` in the error, and nothing
+changes.
+
 ```sql
 BEGIN;
+
+-- Stops everything if the account is already erased: its email isn't a number
+SELECT CASE WHEN email = 'deleted-' || id_user THEN email::int END FROM users WHERE id_user = :old_id FOR UPDATE;
 
 -- Only if they signed up again: the new account
 UPDATE users        SET active = false, updated_at = now(), deleted_at = now() WHERE id_user = :new_id AND active;
