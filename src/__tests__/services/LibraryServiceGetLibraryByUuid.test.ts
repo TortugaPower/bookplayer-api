@@ -8,9 +8,6 @@ import {
   createTestLibraryItem,
 } from '../setup';
 
-// A pre-2023 accept-version so getLibrary takes the presign branch the apps
-// actually use; the value itself is irrelevant to resolution.
-const APP_VERSION = '2022-12-12';
 const NOT_A_UUID = 'Optional("2c2d0f44-1111-4111-8111-111111111111")';
 
 function paths(items: LibraryItem[]): string[] {
@@ -50,7 +47,7 @@ describe('LibraryService.getLibrary — uuid resolution', () => {
     return service.getLibrary(
       reqUser as any,
       `${user.email}/${relativePath}`,
-      { appVersion: APP_VERSION, withPresign: options.withPresign },
+      { withPresign: options.withPresign },
       uuid,
     );
   }
@@ -241,7 +238,7 @@ describe('LibraryService.getLibrary — uuid resolution', () => {
       (service as any)._libraryDB.getExternalResources = jest.fn(async () => null);
 
       await expect(
-        service.getLastItemPlayed(user as any, { appVersion: APP_VERSION }),
+        service.getLastItemPlayed(user as any, {}),
       ).rejects.toBeInstanceOf(LibraryLookupError);
     });
 
@@ -249,12 +246,12 @@ describe('LibraryService.getLibrary — uuid resolution', () => {
       const user = await createTestUser(getTestTransaction());
       (service as any)._libraryDB.getLastItemPlayed = jest.fn(async () => null);
       await expect(
-        service.getLastItemPlayed(user as any, { appVersion: APP_VERSION }),
+        service.getLastItemPlayed(user as any, {}),
       ).rejects.toBeInstanceOf(LibraryLookupError);
 
       (service as any)._libraryDB.getLastItemPlayed = jest.fn(async () => undefined);
       await expect(
-        service.getLastItemPlayed(user as any, { appVersion: APP_VERSION }),
+        service.getLastItemPlayed(user as any, {}),
       ).resolves.toBeNull();
     });
 
@@ -268,7 +265,7 @@ describe('LibraryService.getLibrary — uuid resolution', () => {
       });
 
       await expect(
-        service.getLastItemPlayed(user as any, { appVersion: APP_VERSION }),
+        service.getLastItemPlayed(user as any, {}),
       ).rejects.toThrow('boom');
     });
 

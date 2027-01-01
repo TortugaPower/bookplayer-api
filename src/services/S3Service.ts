@@ -6,7 +6,6 @@ import {
   CopyObjectCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
-  GetObjectCommandInput,
   GetBucketLifecycleConfigurationCommand,
   PutBucketLifecycleConfigurationCommand,
   LifecycleRule,
@@ -22,7 +21,7 @@ import {
   ListMultipartUploadsCommandOutput,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { S3ClientHeaders, StorageAction, StorageItem } from '../types/user';
+import { StorageAction, StorageItem } from '../types/user';
 import {
   INVALID_PART_LIST,
   MultipartPart,
@@ -31,7 +30,6 @@ import {
 } from '../types/multipartUpload';
 import moment from 'moment';
 import { logger } from './LoggerService';
-import { Readable } from 'stream';
 import { stripStoragePrefix } from '../utils';
 
 /**
@@ -564,72 +562,6 @@ export class S3Service {
         'error',
       );
       return false;
-    }
-  }
-
-  async getObjectStream(
-    key: string,
-    headers?: S3ClientHeaders,
-  ): Promise<{
-    statusCode: number;
-    body: Readable;
-    headers: { [k: string]: string | number };
-  }> {
-    try {
-      const obj = {
-        Bucket: process.env.S3_BUCKET,
-        Key: key,
-        ...(headers || {}),
-      };
-      if (obj.IfModifiedSince) {
-        obj.IfModifiedSince = moment(obj.IfModifiedSince).toDate();
-      }
-      if (obj.IfUnmodifiedSince) {
-        obj.IfUnmodifiedSince = moment(obj.IfUnmodifiedSince).toDate();
-      }
-      const command = new GetObjectCommand(
-        obj as unknown as GetObjectCommandInput,
-      );
-      const response = await this.clientObject.send(command);
-      const responseHeader: { [k: string]: string | number } = {};
-      if (response.AcceptRanges) {
-        responseHeader['Accept-Ranges'] = response.AcceptRanges;
-      }
-      if (response.ContentLength) {
-        responseHeader['Content-Length'] = response.ContentLength;
-      }
-      if (response.ContentRange) {
-        responseHeader['Content-Range'] = response.ContentRange;
-      }
-      if (response.ContentType) {
-        responseHeader['Content-Type'] = response.ContentType;
-      }
-      if (response.ETag) {
-        responseHeader['ETag'] = response.ETag;
-      }
-      if (response.LastModified) {
-        responseHeader['Last-Modified'] = `${response.LastModified}`;
-      }
-
-      return {
-        statusCode: response.$metadata.httpStatusCode,
-        headers: responseHeader,
-        body: response.Body as Readable,
-      };
-    } catch (error) {
-      this._logger.log({
-        origin: 'S3Service.getObjectStream',
-        error,
-        data: { key },
-      });
-      if (error?.$metadata) {
-        return {
-          statusCode: error?.$metadata.httpStatusCode,
-          body: null,
-          headers: null,
-        };
-      }
-      return null;
     }
   }
 }

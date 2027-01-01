@@ -311,16 +311,6 @@ export interface UserBooks {
   synced: boolean;
   source_path?: string;
 }
-export enum S3ValidHeader {
-  'range' = 'Range',
-  'if-match' = 'IfMatch',
-  'if-modified-since' = 'IfModifiedSince',
-  'if-none-match' = 'IfNoneMatch',
-  'if-unmodified-since' = 'IfUnmodifiedSince',
-}
-export type S3ClientHeaders = {
-  [key in S3ValidHeader]?: string | Date;
-};
 
 export type EmailObjAttachment = {
   filename: string;

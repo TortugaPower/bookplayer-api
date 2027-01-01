@@ -58,8 +58,6 @@ jobs:
       REVENUECAT_ENTITLEMENT_PRO: ci-dummy-pro
       REVENUECAT_ENTITLEMENT_PLUS: ci-dummy-plus
       REVENUECAT_ENTITLEMENT_LITE: ci-dummy-lite
-      PROXY_FILE_URL: https://ci.dummy
-      APP_VERSION: latest
 
     steps:
       - name: Checkout code

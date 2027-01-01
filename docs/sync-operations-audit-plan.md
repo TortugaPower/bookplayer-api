@@ -45,7 +45,7 @@ the handler resolves, capturing the request envelope + response outcome.
 - Because it captures the raw body, the **failing** case (the highest-value
   record) is logged too.
 - `req.user` (`{ id_user, email, external_id }`, from `auth.ts`) and
-  `req.app_version` (from `version.ts`, the `accept-version` header) are already
+  `req.app_version` (from `version.ts`, the `x-app-version` header) are already
   populated upstream.
 
 ### Route → job_type map

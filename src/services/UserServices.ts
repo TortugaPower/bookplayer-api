@@ -166,10 +166,7 @@ export class UserServices {
     }
   }
 
-  async getClientID(params: { origin: string }): Promise<{
-    apple_id: string;
-    app_version: string;
-  }> {
+  async getClientID(params: { origin: string }): Promise<{ apple_id: string }> {
     return this._userDB.getClientID(params);
   }
 

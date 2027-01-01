@@ -1,7 +1,7 @@
 import path from 'path';
 import envSchema from 'env-schema';
 import S from 'fluent-json-schema';
-import { parseWebAuthnWebOrigins } from '../utils/webauthnOrigins';
+import { parseWebOrigins } from '../utils/webOrigins';
 
 export const Envs = () => {
   const result = require('dotenv').config({
@@ -49,23 +49,22 @@ export const Envs = () => {
       .prop('REVENUECAT_ENTITLEMENT_PRO', S.string().required())
       .prop('REVENUECAT_ENTITLEMENT_PLUS', S.string().required())
       .prop('REVENUECAT_ENTITLEMENT_LITE', S.string().required())
-      .prop('PROXY_FILE_URL', S.string().required())
       // Optional: without them every download link is an S3 one (CloudFrontService).
       .prop('CLOUDFRONT_URL', S.string())
       .prop('CLOUDFRONT_KEY_PAIR_ID', S.string())
       .prop('CLOUDFRONT_PRIVATE_KEY', S.string())
-      .prop('APP_VERSION', S.string().required())
       .prop('WEBAUTHN_RP_ID', S.string())
       .prop('WEBAUTHN_RP_NAME', S.string())
-      // Optional, comma-separated: web origins allowed to complete passkey ceremonies
-      // besides https://<WEBAUTHN_RP_ID> (e.g. https://web.bookplayer.app).
-      .prop('WEBAUTHN_WEB_ORIGINS', S.string())
+      // Optional, comma-separated: our web apps' origins (e.g. https://web.bookplayer.app).
+      // They may call this API from a browser, and complete passkey ceremonies besides
+      // https://<WEBAUTHN_RP_ID>.
+      .prop('WEB_ORIGINS', S.string())
       .prop('ANDROID_RELEASE_HASH', S.string().required()),
   };
   envSchema(scheme);
-  // Fail the boot on a malformed entry rather than reject every web passkey ceremony.
-  parseWebAuthnWebOrigins(
-    process.env.WEBAUTHN_WEB_ORIGINS,
+  // Fail the boot on a malformed entry rather than shut out the web app.
+  parseWebOrigins(
+    process.env.WEB_ORIGINS,
     process.env.NODE_ENV === 'production',
   );
 };

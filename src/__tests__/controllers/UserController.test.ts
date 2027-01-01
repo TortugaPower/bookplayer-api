@@ -188,11 +188,8 @@ describe('UserController.initLogin', () => {
   describe('choosing the verifier', () => {
     // Unverified-looking tokens: only their issuer is read to choose a verifier.
     const idToken = (iss: string) => JWT.sign({ iss, sub: 'sub-1' }, 'not-a-real-key');
-    const login = (token_id: string, platform?: string) =>
-      controller.initLogin(
-        { body: { token_id }, headers: platform ? { 'x-platform': platform } : {} } as any,
-        makeRes(),
-      );
+    const login = (token_id: string, res = makeRes()) =>
+      controller.initLogin({ body: { token_id }, headers: {} } as any, res);
 
     beforeEach(() => {
       userService.verifyGoogleToken = jest
@@ -204,8 +201,8 @@ describe('UserController.initLogin', () => {
       userService.addNewUser.mockResolvedValue({ id_user: 9, email: 'a@b.com', external_id: 'uuid-9' });
     });
 
-    it('verifies a Google token from the web with Google (it used to go to Apple)', async () => {
-      await login(idToken('https://accounts.google.com'), 'web');
+    it('verifies a Google token with Google, whichever app sent it', async () => {
+      await login(idToken('https://accounts.google.com'));
       expect(userService.verifyGoogleToken).toHaveBeenCalled();
       expect(userService.verifyToken).not.toHaveBeenCalled();
       expect(userService.addAuthMethod).toHaveBeenCalledWith(
@@ -214,18 +211,12 @@ describe('UserController.initLogin', () => {
     });
 
     it("takes Google's issuer without the scheme too", async () => {
-      await login(idToken('accounts.google.com'), 'web');
+      await login(idToken('accounts.google.com'));
       expect(userService.verifyGoogleToken).toHaveBeenCalled();
     });
 
-    it('keeps Android on Google, whatever the token looks like', async () => {
-      await login('opaque-token', 'android');
-      expect(userService.verifyGoogleToken).toHaveBeenCalledWith('opaque-token');
-      expect(userService.verifyToken).not.toHaveBeenCalled();
-    });
-
-    it('keeps an Apple token from the web on Apple', async () => {
-      await login(idToken('https://appleid.apple.com'), 'web');
+    it('verifies an Apple token with Apple', async () => {
+      await login(idToken('https://appleid.apple.com'));
       expect(userService.verifyToken).toHaveBeenCalled();
       expect(userService.verifyGoogleToken).not.toHaveBeenCalled();
     });
@@ -233,10 +224,7 @@ describe('UserController.initLogin', () => {
     it("refuses a token that claims Google but doesn't verify", async () => {
       userService.verifyGoogleToken.mockResolvedValue({ success: false, error: 'bad signature' });
       const res = makeRes();
-      await controller.initLogin(
-        { body: { token_id: idToken('https://accounts.google.com') }, headers: { 'x-platform': 'web' } } as any,
-        res,
-      );
+      await login(idToken('https://accounts.google.com'), res);
       expect(res.status).toHaveBeenCalledWith(422);
       expect(res.json).toHaveBeenCalledWith({ message: 'Invalid google id' });
       expect(userService.tokenUser).not.toHaveBeenCalled();

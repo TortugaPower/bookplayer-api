@@ -600,23 +600,23 @@ describe('PasskeyService', () => {
 
   describe('expectedOrigins', () => {
     const originalHash = process.env.ANDROID_RELEASE_HASH;
-    const originalWebOrigins = process.env.WEBAUTHN_WEB_ORIGINS;
+    const originalWebOrigins = process.env.WEB_ORIGINS;
     const originalNodeEnv = process.env.NODE_ENV;
 
     beforeEach(() => {
       // Tests load the developer's .development.env; don't let its value leak in.
-      delete process.env.WEBAUTHN_WEB_ORIGINS;
+      delete process.env.WEB_ORIGINS;
     });
 
     afterEach(() => {
       process.env.ANDROID_RELEASE_HASH = originalHash;
-      restoreEnv('WEBAUTHN_WEB_ORIGINS', originalWebOrigins);
+      restoreEnv('WEB_ORIGINS', originalWebOrigins);
       process.env.NODE_ENV = originalNodeEnv;
     });
 
-    it('should append WEBAUTHN_WEB_ORIGINS, trimmed and without empty entries', () => {
+    it('should append WEB_ORIGINS, trimmed and without empty entries', () => {
       process.env.ANDROID_RELEASE_HASH = 'android:apk-key-hash:playSigningHash';
-      process.env.WEBAUTHN_WEB_ORIGINS = ' https://web.bookplayer.app, ,https://beta.bookplayer.app,';
+      process.env.WEB_ORIGINS = ' https://web.bookplayer.app, ,https://beta.bookplayer.app,';
       process.env.NODE_ENV = 'production';
       const svc = new PasskeyService();
       expect((svc as any).expectedOrigins).toEqual([
@@ -627,9 +627,9 @@ describe('PasskeyService', () => {
       ]);
     });
 
-    it('should refuse to build with a malformed WEBAUTHN_WEB_ORIGINS entry', () => {
-      process.env.WEBAUTHN_WEB_ORIGINS = 'https://web.bookplayer.app/login';
-      expect(() => new PasskeyService()).toThrow('WEBAUTHN_WEB_ORIGINS');
+    it('should refuse to build with a malformed WEB_ORIGINS entry', () => {
+      process.env.WEB_ORIGINS = 'https://web.bookplayer.app/login';
+      expect(() => new PasskeyService()).toThrow('WEB_ORIGINS');
     });
 
     it('should allow the web origin plus a single android hash', () => {
@@ -676,14 +676,14 @@ describe('PasskeyService', () => {
     const UNLISTED = 'https://evil.bookplayer.app';
     const saved = {
       rpId: process.env.WEBAUTHN_RP_ID,
-      webOrigins: process.env.WEBAUTHN_WEB_ORIGINS,
+      webOrigins: process.env.WEB_ORIGINS,
     };
 
     let svc: PasskeyService;
 
     beforeEach(() => {
       process.env.WEBAUTHN_RP_ID = RP_ID;
-      process.env.WEBAUTHN_WEB_ORIGINS = LISTED;
+      process.env.WEB_ORIGINS = LISTED;
       svc = new PasskeyService();
       (svc as any)._logger = mockLoggerService;
       (svc as any).db = getTestTransaction();
@@ -695,7 +695,7 @@ describe('PasskeyService', () => {
 
     afterEach(() => {
       restoreEnv('WEBAUTHN_RP_ID', saved.rpId);
-      restoreEnv('WEBAUTHN_WEB_ORIGINS', saved.webOrigins);
+      restoreEnv('WEB_ORIGINS', saved.webOrigins);
     });
 
     const register = async (authenticator: SoftAuthenticator, origin: string, email: string) => {
@@ -715,7 +715,7 @@ describe('PasskeyService', () => {
       );
     };
 
-    it('should register a passkey from an origin listed in WEBAUTHN_WEB_ORIGINS', async () => {
+    it('should register a passkey from an origin listed in WEB_ORIGINS', async () => {
       const result = await register(new SoftAuthenticator(), LISTED, 'web@example.com');
       expect(result.verified).toBe(true);
       expect(result.user.email).toBe('web@example.com');
@@ -727,7 +727,7 @@ describe('PasskeyService', () => {
       ).rejects.toThrow(`Unexpected registration response origin "${UNLISTED}"`);
     });
 
-    it('should authenticate from an origin listed in WEBAUTHN_WEB_ORIGINS', async () => {
+    it('should authenticate from an origin listed in WEB_ORIGINS', async () => {
       const authenticator = new SoftAuthenticator();
       // Registered on the RP's own origin (as the apps' shared passkeys are), used from the web app.
       await register(authenticator, `https://${RP_ID}`, 'shared@example.com');
