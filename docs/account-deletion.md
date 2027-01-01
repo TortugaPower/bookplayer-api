@@ -50,8 +50,9 @@ listing, and lose its books. So:
 A new table with a person's data has to be added to the job.
 
 **Uploaded files** are cleaned up by hand, within 90 days. The folder is `external_id`, or the one whose name matches
-`deleted_email_sha256`, and its covers are in `<folder>_thumbnail`. Someone who signed up again with the same Apple or Google
-account uses the same `external_id` folder, so first look for an active account with it: its files must stay.
+`deleted_email_sha256`, and its covers are in `<folder>_thumbnail`. Someone who signed up again may be using the same folder,
+so first look for an active account with the same `external_id`, or whose email, in any case, is the folder's name. Its files
+must stay.
 
 ## Undoing a deletion, within the 7 days
 
