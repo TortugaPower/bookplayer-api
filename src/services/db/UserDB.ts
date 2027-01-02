@@ -117,6 +117,7 @@ export class UserDB {
     }
   }
 
+  /** Deleted accounts included: their files can still be waiting to be archived. */
   async getStorageConfig(
     user_id: number,
     trx?: Knex.Transaction,
@@ -128,7 +129,7 @@ export class UserDB {
       const db = trx || this.db;
       const row = await db('users')
         .select('external_id', 'storage_uses_external_id')
-        .where({ id_user: user_id, active: true })
+        .where({ id_user: user_id })
         .first();
       return row || null;
     } catch (err) {

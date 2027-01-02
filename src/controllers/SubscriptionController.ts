@@ -30,19 +30,16 @@ export class SubscriptionController {
         await this._subscriptionService.invalidateCache(user.external_id);
       }
 
-      if (
-        user?.id_user &&
-        revenueEvent.type === SubscriptionEventType.EXPIRATION
-      ) {
+      if (revenueEvent.type === SubscriptionEventType.EXPIRATION) {
         // Fire-and-forget: don't block webhook response
         this._glacierService
-          .handleExpirationEvent(user.id_user, user.email, user.external_id)
+          .handleExpirationEvent(user, revenueEvent)
           .catch((err) => {
             this._logger.log(
               {
                 origin: 'SubscriptionController.revenuecatWebhook.glacierMigration',
                 message: err.message,
-                data: { userId: user.id_user },
+                data: { userId: user?.id_user },
               },
               'error',
             );
