@@ -16,6 +16,9 @@ In one transaction:
 `deleted_at` decides everything that follows: whose tokens are refused, and whose data is erased. An account merged into
 another one is inactive too, but has no date: it's neither refused nor erased.
 
+The accounts deleted before this existed got theirs on 2027-01-01, the day each was deleted, so some dates are older than
+the column.
+
 ## What its tokens are good for
 
 Tokens never expire, so `auth.ts` reads `users.deleted_at` on every signed-in request. With a date, or without a row, the
@@ -85,73 +88,3 @@ UPDATE users SET active = true, updated_at = now(), deleted_at = NULL, deleted_e
 
 COMMIT;
 ```
-
-## Accounts deleted before this existed
-
-They have no `deleted_at`, so nothing changes for them until they're marked: their tokens keep working, as before, and
-nothing is erased. Some people deleted an account and went on using it, so look for those first, then mark the others, on the
-same day. What proves a deletion is a sign-in closed at the same instant as the account, or the `-deleted<unix time>` that
-deletions glued to the email until February 2026. Merged accounts have neither.
-
-### 1. Who still uses a deleted account
-
-This only reads:
-
-```sql
-WITH deleted AS (
-  SELECT u.id_user, u.external_id, u.storage_uses_external_id, u.updated_at, regexp_replace(u.email, '-deleted[0-9]*$', '') AS email
-  FROM users u
-  WHERE NOT u.active AND u.deleted_at IS NULL
-    AND (u.email ~ '-deleted[0-9]*$' OR EXISTS (
-      SELECT 1 FROM auth_methods a WHERE a.user_id = u.id_user AND NOT a.active AND a.updated_at = u.updated_at))
-), used AS (
-  SELECT d.*,
-    (SELECT to_timestamp(max(i.last_play_date)) FROM library_items i WHERE i.user_id = d.id_user AND i.active) AS last_played,
-    (SELECT max(s.last_seen_at) FROM sync_operations s WHERE s.user_id = d.id_user) AS last_synced
-  FROM deleted d
-)
-SELECT id_user, updated_at::date AS deleted_on, last_played::date, last_synced::date, storage_uses_external_id,
-  EXISTS (SELECT 1 FROM users o WHERE o.active
-    AND (lower(o.email) = lower(used.email) OR o.external_id = used.external_id)) AS signed_up_again
-FROM used
-WHERE GREATEST(last_played, last_synced) > updated_at + interval '1 hour'
-ORDER BY GREATEST(last_played, last_synced) DESC;
-```
-
-- **Signed up again:** the unique indexes refuse to switch these back on. The old account may hold books and places that the
-  new one doesn't, so copy them over by hand. Until that's done, hold the account back from step 2.
-- **The others:** switch them back on, and they notice nothing. Where `storage_uses_external_id` is true, a file uploaded
-  after the deletion went to the folder named by the email instead: copy it over.
-
-```sql
-BEGIN;
-UPDATE auth_methods a SET active = true, updated_at = now()
-  FROM users u WHERE u.id_user = ANY (:ids) AND NOT u.active AND a.user_id = u.id_user AND NOT a.active AND a.updated_at = u.updated_at;
-UPDATE user_devices d SET active = true, updated_at = now()
-  FROM users u WHERE u.id_user = ANY (:ids) AND NOT u.active AND d.user_id = u.id_user AND NOT d.active AND d.updated_at = u.updated_at;
-UPDATE users SET active = true, updated_at = now(), email = regexp_replace(email, '-deleted[0-9]*$', '')
-  WHERE id_user = ANY (:ids) AND NOT active;
-COMMIT;
-```
-
-### 2. Mark the others
-
-`:held_back` are the ids to leave out (`'{}'::int[]` for none), the same ones every time this runs. Compare the number of rows
-with what you expect before the `COMMIT`. From then on they're refused, and the next nightly run may erase them, since their
-7 days are long over. Running it again only adds what's missing, such as a deletion that an old server handled during the
-deploy.
-
-```sql
-BEGIN;
-UPDATE users u SET
-  deleted_at = u.updated_at,
-  deleted_email_sha256 = CASE WHEN u.storage_uses_external_id THEN NULL
-    ELSE encode(sha256(convert_to(regexp_replace(u.email, '-deleted[0-9]*$', ''), 'UTF8')), 'hex') END
-WHERE NOT u.active AND u.deleted_at IS NULL
-  AND (u.email ~ '-deleted[0-9]*$' OR EXISTS (
-    SELECT 1 FROM auth_methods a WHERE a.user_id = u.id_user AND NOT a.active AND a.updated_at = u.updated_at))
-  AND u.id_user <> ALL (:held_back);
-COMMIT;
-```
-
-`updated_at` stays untouched: the clean-up of uploaded files reads the deletion date from it.
